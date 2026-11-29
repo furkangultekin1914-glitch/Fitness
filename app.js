@@ -2,7 +2,7 @@
 /* FitTrack – antrenman, beslenme, vücut takibi. Veriler yalnızca bu cihazda (localStorage). */
 
 const KEY = 'fittrack.v1';
-const DEFAULTS = { workouts: [], meals: [], water: {}, body: [], goals: { kcal: 2200, protein: 140, water: 2500 }, draft: null };
+const DEFAULTS = { workouts: [], meals: [], water: {}, body: [], goals: { kcal: 2200, protein: 140, water: 2500 }, profile: null, draft: null };
 const EXERCISES = ['Bench Press', 'Incline Dumbbell Press', 'Squat', 'Deadlift', 'Overhead Press', 'Barbell Row', 'Pull-up', 'Lat Pulldown',
   'Biceps Curl', 'Triceps Pushdown', 'Leg Press', 'Romanian Deadlift', 'Lunge', 'Lateral Raise', 'Plank', 'Hip Thrust', 'Dips', 'Push-up'];
 const TEMPLATES = { Push: ['Bench Press', 'Overhead Press', 'Triceps Pushdown'], Pull: ['Deadlift', 'Pull-up', 'Barbell Row', 'Biceps Curl'],
@@ -56,6 +56,7 @@ function viewHome() {
   const weekDays = new Set(S.workouts.filter(w => w.date >= ws).map(w => w.date)).size;
   const lastW = [...S.body].sort((a, b) => a.date.localeCompare(b.date)).at(-1);
   return `
+    ${S.profile ? '' : `<section class="card" style="border-color:var(--accent)"><h2>Başlayalım</h2><p style="margin:0 0 12px">Boy, kilo ve hedefine göre günlük kalori ihtiyacını hesaplayalım.</p><button class="btn primary block" data-act="profile">Kalori hedefimi hesapla</button></section>`}
     <section class="card">
       <h2>Kalori</h2>
       <div class="row">
@@ -203,7 +204,8 @@ function viewProgress() {
       <div class="legend"><span>Hedef: ${fmt(S.goals.kcal)} kcal</span></div></section>
     <section class="card">
       <h2>Ayarlar</h2>
-      <div class="grid2"><button class="btn" data-act="goals">Hedefler</button><button class="btn" data-act="export">Verileri indir</button></div>
+      <button class="btn primary block" style="margin-bottom:12px" data-act="profile">Kalori hedefimi hesapla</button>
+      <div class="grid2"><button class="btn" data-act="goals">Hedefleri elle düzenle</button><button class="btn" data-act="export">Verileri indir</button></div>
       <label class="btn block" style="margin-top:12px;color:var(--text);font-size:16px">Yedekten yükle<input id="importFile" type="file" accept="application/json" hidden></label>
     </section>`;
 }
@@ -231,17 +233,53 @@ function exerciseSheet() {
   $('#exName').addEventListener('input', chips); chips();
 }
 function mealSheet() {
+  parsed = [];
   const recent = [...new Map([...S.meals].reverse().map(m => [m.name.toLowerCase(), m])).values()].slice(0, 8);
-  openSheet(`<h3>Öğün ekle</h3>
-    ${recent.length ? `<div class="chips">${recent.map(m => `<button class="chip" data-act="mealFill" data-id="${m.id}">${esc(m.name)}</button>`).join('')}</div>` : ''}
-    <label>Ad</label><input id="mName" maxlength="40" placeholder="örn. Tavuk pilav">
-    <label>Kalori (kcal)</label><input id="mKcal" inputmode="numeric" placeholder="0">
-    <div class="fields">
-      <div><label>Protein g</label><input id="mP" inputmode="decimal" placeholder="0"></div>
-      <div><label>Karb. g</label><input id="mC" inputmode="decimal" placeholder="0"></div>
-      <div><label>Yağ g</label><input id="mF" inputmode="decimal" placeholder="0"></div>
-    </div>
-    <button class="btn primary block" style="margin-top:18px" data-act="mealOk">Kaydet</button>`);
+  openSheet(`<h3>Ne yedin?</h3>
+    <div class="muted" style="font-size:13px">Serbest yaz: “2 yumurta, 1 tabak pilav, yarım ekmek, 200 g tavuk”. Bulamazsa “pizza 450 kcal” yaz.</div>
+    <label>Yediklerin</label><textarea id="mText" placeholder="örn. 2 yumurta, 3 dilim ekmek, 1 bardak süt" autocomplete="off"></textarea>
+    <div id="mPreview"></div>
+    <button class="btn primary block" id="mAddAll" style="margin-top:14px" data-act="parseAdd" disabled>Günlüğe ekle</button>
+    <details>
+      <summary>Elle gir${recent.length ? ' / son yediklerim' : ''}</summary>
+      ${recent.length ? `<div class="chips">${recent.map(m => `<button class="chip" data-act="mealFill" data-id="${m.id}">${esc(m.name)}</button>`).join('')}</div>` : ''}
+      <label>Ad</label><input id="mName" maxlength="40" placeholder="örn. Tavuk pilav">
+      <label>Kalori (kcal)</label><input id="mKcal" inputmode="numeric" placeholder="0">
+      <div class="fields">
+        <div><label>Protein g</label><input id="mP" inputmode="decimal" placeholder="0"></div>
+        <div><label>Karb. g</label><input id="mC" inputmode="decimal" placeholder="0"></div>
+        <div><label>Yağ g</label><input id="mF" inputmode="decimal" placeholder="0"></div>
+      </div>
+      <button class="btn block" style="margin-top:14px" data-act="mealOk">Elle kaydet</button>
+    </details>`);
+  setTimeout(() => $('#mText')?.focus(), 50);
+}
+let parsed = [];
+function previewFood() {
+  const { items, missing } = parseFood($('#mText').value);
+  parsed = items;
+  const sum = items.reduce((a, i) => ({ k: a.k + i.kcal, p: a.p + i.p, c: a.c + i.c, f: a.f + i.f }), { k: 0, p: 0, c: 0, f: 0 });
+  $('#mPreview').innerHTML = (items.length ? `<ul class="list" style="margin-top:8px">${items.map(i => `<li><div><b>${esc(i.raw)}</b><div class="sub">${i.grams ? fmt(i.grams) + ' g · ' : ''}P ${fmt(i.p)} · K ${fmt(i.c)} · Y ${fmt(i.f)}</div></div><b>${fmt(i.kcal)}</b></li>`).join('')}
+      <li><b>Toplam</b><b style="color:var(--accent)">${fmt(sum.k)} kcal</b></li></ul>` : '')
+    + (missing.length ? `<div class="warn">Bulunamadı: ${missing.map(esc).join(', ')} — kalorisini yazarak dene (örn. “${esc(missing[0])} 300 kcal”)</div>` : '');
+  $('#mAddAll').disabled = !items.length;
+}
+
+function profileCalc() {
+  const v = id => num($('#' + id).value);
+  const sex = $('#pSex').value, age = v('pAge'), h = v('pH'), w = v('pW');
+  if (!(age > 10 && h > 100 && w > 20)) { $('#pResult').innerHTML = '<div class="muted">Bilgileri doldur…</div>'; return null; }
+  const bmr = 10 * w + 6.25 * h - 5 * age + (sex === 'm' ? 5 : -161);
+  const tdee = bmr * num($('#pAct').value);
+  const kcal = Math.max(1200, Math.round((tdee + num($('#pGoal').value)) / 10) * 10);
+  const protein = Math.round(w * 1.8), water = Math.round(w * 35 / 50) * 50;
+  $('#pResult').innerHTML = `<div class="grid2" style="margin-top:14px">
+    <div class="card" style="margin:0"><h2>Bazal (BMR)</h2><div class="big" style="font-size:24px">${fmt(bmr)}</div></div>
+    <div class="card" style="margin:0"><h2>Günlük harcama</h2><div class="big" style="font-size:24px">${fmt(tdee)}</div></div></div>
+    <div class="card" style="margin:12px 0 0;border-color:var(--accent)"><h2>Günlük hedefin</h2>
+      <div class="big">${fmt(kcal)}<span class="unit">kcal</span></div>
+      <div class="muted" style="font-size:13px;margin-top:6px">Protein ${protein} g · Su ${(water / 1000).toFixed(2).replace('.', ',')} L</div></div>`;
+  return { kcal, protein, water, sex, age, h, w };
 }
 
 const actions = {
@@ -291,6 +329,33 @@ const actions = {
     S.meals.push({ id: uid(), date: foodDate, name, kcal: kcal || Math.round(p * 4 + c * 4 + f * 9), p, c, f });
     save(); closeSheet(); render();
   },
+  parseAdd: () => {
+    if (!parsed.length) return;
+    parsed.forEach(i => S.meals.push({ id: uid(), date: foodDate, name: i.raw, kcal: Math.round(i.kcal), p: Math.round(i.p * 10) / 10, c: Math.round(i.c * 10) / 10, f: Math.round(i.f * 10) / 10 }));
+    save(); closeSheet(); render(); toast(`${parsed.length} öğe eklendi`);
+  },
+  profile: () => {
+    const p = S.profile || {}, lastW = [...S.body].sort((a, b) => a.date.localeCompare(b.date)).at(-1);
+    const opt = (v, l, cur) => `<option value="${v}" ${String(cur) === String(v) ? 'selected' : ''}>${l}</option>`;
+    openSheet(`<h3>Günlük kalori hedefi</h3><div class="muted" style="font-size:13px">Mifflin-St Jeor formülü ile hesaplanır.</div>
+      <label>Cinsiyet</label><select id="pSex">${opt('m', 'Erkek', p.sex)}${opt('f', 'Kadın', p.sex)}</select>
+      <div class="fields">
+        <div><label>Yaş</label><input id="pAge" inputmode="numeric" value="${p.age || ''}"></div>
+        <div><label>Boy (cm)</label><input id="pH" inputmode="numeric" value="${p.h || ''}"></div>
+        <div><label>Kilo (kg)</label><input id="pW" inputmode="decimal" value="${p.w || lastW?.kg || ''}"></div>
+      </div>
+      <label>Aktivite</label><select id="pAct">${opt(1.2, 'Hareketsiz (masa başı)', p.act)}${opt(1.375, 'Hafif (haftada 1-3 antrenman)', p.act ?? 1.375)}${opt(1.55, 'Orta (haftada 3-5)', p.act)}${opt(1.725, 'Yoğun (haftada 6-7)', p.act)}${opt(1.9, 'Çok yoğun (günde 2 antrenman / ağır iş)', p.act)}</select>
+      <label>Hedef</label><select id="pGoal">${opt(-500, 'Kilo ver (−500 kcal)', p.goal)}${opt(0, 'Kilomu koru', p.goal ?? 0)}${opt(300, 'Kas yap / kilo al (+300 kcal)', p.goal)}</select>
+      <div id="pResult"></div>
+      <button class="btn primary block" style="margin-top:16px" data-act="profileOk">Hedef olarak kaydet</button>`);
+    profileCalc();
+  },
+  profileOk: () => {
+    const r = profileCalc(); if (!r) { toast('Bilgileri doldur'); return; }
+    S.profile = { sex: r.sex, age: r.age, h: r.h, w: r.w, act: num($('#pAct').value), goal: num($('#pGoal').value) };
+    S.goals = { kcal: r.kcal, protein: r.protein, water: r.water };
+    save(); closeSheet(); render(); toast('Hedefin güncellendi');
+  },
   rmMeal: el => { S.meals = S.meals.filter(m => m.id !== el.dataset.id); save(); render(); },
   addWeight: () => {
     openSheet(`<h3>Kilo ekle</h3><label>Tarih</label><input id="wDate" type="date" value="${today()}" max="${today()}">
@@ -326,7 +391,9 @@ document.addEventListener('click', e => {
 
 document.addEventListener('input', e => {
   const t = e.target;
-  if (t.id === 'dName' && S.draft) { S.draft.name = t.value; save(); }
+  if (t.id === 'mText') previewFood();
+  else if (t.closest('#sheetBody') && /^p(Sex|Age|H|W|Act|Goal)$/.test(t.id)) profileCalc();
+  else if (t.id === 'dName' && S.draft) { S.draft.name = t.value; save(); }
   else if (t.dataset.f && S.draft) { S.draft.exercises[+t.dataset.i].sets[+t.dataset.j][t.dataset.f] = num(t.value); save(); }
 });
 
