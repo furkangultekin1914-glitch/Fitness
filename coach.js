@@ -85,6 +85,7 @@ function checkReminders() {
   if (S.fired?.date !== d) S.fired = { date: d, ids: [] };
   for (const it of r.items) {
     if (!it.on || S.fired.ids.includes(it.id)) continue;
+    if (S.ntfy?.on) { /* ntfy gönderiyor; çift bildirim olmasın */ const [h0, m0] = it.t.split(':').map(Number), d0 = new Date(); d0.setHours(h0, m0, 0, 0); if (now >= d0) { S.fired.ids.push(it.id); save(); } continue; }
     const [h, m] = it.t.split(':').map(Number), due = new Date(); due.setHours(h, m, 0, 0);
     const late = (now - due) / 60000;
     if (late >= 0 && late <= 120) { S.fired.ids.push(it.id); save(); notify(reminderMessage(it)); }
@@ -103,5 +104,6 @@ function remindersHtml() {
       <label class="row" style="margin:0;color:var(--text);font-size:16px"><input type="checkbox" data-rem="on" data-i="${i}" ${it.on ? 'checked' : ''}> ${esc(it.label)}</label>
       <input type="time" data-rem="t" data-i="${i}" value="${esc(it.t)}" style="width:120px"></div>`).join('')}
     <div class="grid2" style="margin-top:14px"><button class="btn primary" data-act="notifOn">İzin ver</button><button class="btn" data-act="notifTest">Test gönder</button></div>
+    ${ntfyHtml()}
     <div class="muted" style="font-size:12px;margin-top:12px">Uygulama açıkken ya da arka planda canlıyken tam zamanında gelir. Telefon uygulamayı tamamen kapattıysa (özellikle iPhone’da) gecikebilir; uygulamayı açınca kaçırdıkların hemen gösterilir.</div>`;
 }

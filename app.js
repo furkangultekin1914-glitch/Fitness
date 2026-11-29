@@ -2,7 +2,7 @@
 /* FitTrack – antrenman, beslenme, vücut takibi. Veriler yalnızca bu cihazda (localStorage). */
 
 const KEY = 'fittrack.v1';
-const DEFAULTS = { workouts: [], meals: [], water: {}, body: [], goals: { kcal: 2200, protein: 140, water: 2500 }, profile: null, reminders: null, fired: null, draft: null };
+const DEFAULTS = { workouts: [], meals: [], water: {}, body: [], goals: { kcal: 2200, protein: 140, water: 2500 }, profile: null, reminders: null, fired: null, ntfy: null, draft: null };
 const EXERCISES = ['Bench Press', 'Incline Dumbbell Press', 'Squat', 'Deadlift', 'Overhead Press', 'Barbell Row', 'Pull-up', 'Lat Pulldown',
   'Biceps Curl', 'Triceps Pushdown', 'Leg Press', 'Romanian Deadlift', 'Lunge', 'Lateral Raise', 'Plank', 'Hip Thrust', 'Dips', 'Push-up'];
 const TEMPLATES = { Push: ['Bench Press', 'Overhead Press', 'Triceps Pushdown'], Pull: ['Deadlift', 'Pull-up', 'Barbell Row', 'Biceps Curl'],
@@ -385,6 +385,14 @@ const actions = {
     save(); closeSheet(); render(); toast('Hedefin güncellendi');
   },
   reminders: () => { openSheet(remindersHtml()); },
+  ntfyCopy: () => { const v = $('#ntfyTopic').value; (navigator.clipboard?.writeText(v) || Promise.reject()).then(() => toast('Kopyalandı')).catch(() => { $('#ntfyTopic').select(); toast('Seçildi, elle kopyala'); }); },
+  ntfyTest: async () => {
+    try {
+      await ntfyPublish({ title: '🔔 FitTrack test', message: 'Bu mesaj hemen geldi.' });
+      await ntfyPublish({ title: '⏱️ FitTrack zamanlı test', message: 'Bu mesaj 30 sn sonra geldiyse zamanlama çalışıyor.' }, 30);
+      ntfyState().err = ''; save(); toast('Gönderildi, telefonuna bak');
+    } catch (e) { ntfyState().err = e.message; save(); $('#sheetBody').innerHTML = remindersHtml(); toast('Gönderilemedi'); }
+  },
   notifOn: async () => {
     if (!notifSupported()) { toast('Bu tarayıcı desteklemiyor'); return; }
     const r = await Notification.requestPermission();
@@ -448,12 +456,13 @@ document.addEventListener('input', e => {
 });
 
 document.addEventListener('change', e => {
+  if (e.target.dataset.ntfy === 'on') { ntfyState().on = e.target.checked; save(); syncNtfy(); return; }
   const rm = e.target.dataset.rem;
   if (rm) {
     S.reminders ||= { enabled: false, items: REMINDER_DEFAULTS.map(x => ({ ...x })) };
     if (rm === 'enabled') S.reminders.enabled = e.target.checked;
     else S.reminders.items[+e.target.dataset.i][rm] = rm === 'on' ? e.target.checked : e.target.value;
-    save(); return;
+    save(); syncNtfy(); return;
   }
   if (e.target.id !== 'importFile') return;
   const f = e.target.files[0]; if (!f) return;
@@ -466,6 +475,6 @@ document.addEventListener('change', e => {
 });
 
 render();
-checkReminders(); setInterval(checkReminders, 30000);
-document.addEventListener('visibilitychange', () => { if (!document.hidden) { checkReminders(); if (tab === 'home' && $('#sheet').hidden) render(); } });
+checkReminders(); syncNtfy(); setInterval(checkReminders, 30000); setInterval(syncNtfy, 600000);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) { checkReminders(); syncNtfy(); if (tab === 'home' && $('#sheet').hidden) render(); } });
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
