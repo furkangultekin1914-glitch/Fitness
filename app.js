@@ -206,6 +206,7 @@ function viewProgress() {
       <h2>Ayarlar</h2>
       <button class="btn primary block" style="margin-bottom:12px" data-act="profile">Kalori hedefimi hesapla</button>
       <div class="grid2"><button class="btn" data-act="goals">Hedefleri elle düzenle</button><button class="btn" data-act="export">Verileri indir</button></div>
+      <button class="btn block" style="margin-top:12px" data-act="apikey">Claude anahtarı (online tahmin)</button>
       <label class="btn block" style="margin-top:12px;color:var(--text);font-size:16px">Yedekten yükle<input id="importFile" type="file" accept="application/json" hidden></label>
     </section>`;
 }
@@ -255,14 +256,34 @@ function mealSheet() {
   setTimeout(() => $('#mText')?.focus(), 50);
 }
 let parsed = [];
+const online = new Map();   // norm(segment) -> {pending} | {item} | {err}
+const removed = new Set();  // önizlemeden çıkarılan satırlar
+let onlineTimer;
 function previewFood() {
-  const { items, missing } = parseFood($('#mText').value);
-  parsed = items;
-  const sum = items.reduce((a, i) => ({ k: a.k + i.kcal, p: a.p + i.p, c: a.c + i.c, f: a.f + i.f }), { k: 0, p: 0, c: 0, f: 0 });
-  $('#mPreview').innerHTML = (items.length ? `<ul class="list" style="margin-top:8px">${items.map(i => `<li><div><b>${esc(i.raw)}</b><div class="sub">${i.grams ? fmt(i.grams) + ' g · ' : ''}P ${fmt(i.p)} · K ${fmt(i.c)} · Y ${fmt(i.f)}</div></div><b>${fmt(i.kcal)}</b></li>`).join('')}
+  const { items: local, missing } = parseFood($('#mText').value);
+  const items = [...local], pending = [], failed = [];
+  for (const seg of missing) {
+    const o = online.get(norm(seg));
+    if (o?.item) items.push(o.item); else if (o?.pending) pending.push(seg); else failed.push({ seg, err: o?.err });
+  }
+  parsed = items.filter(i => !removed.has(i.raw));
+  const sum = parsed.reduce((a, i) => ({ k: a.k + i.kcal, p: a.p + i.p, c: a.c + i.c, f: a.f + i.f }), { k: 0, p: 0, c: 0, f: 0 });
+  $('#mPreview').innerHTML = (parsed.length ? `<ul class="list" style="margin-top:8px">${parsed.map(i => `<li><div><b>${esc(i.raw)}</b><div class="sub">${i.grams ? fmt(i.grams) + ' g · ' : ''}P ${fmt(i.p)} · K ${fmt(i.c)} · Y ${fmt(i.f)}${i.src ? `<br>${esc(i.src)}` : ''}</div></div>
+      <div class="row"><b>${fmt(i.kcal)}</b><button class="iconbtn" data-act="pvRm" data-raw="${esc(i.raw)}" aria-label="Çıkar">✕</button></div></li>`).join('')}
       <li><b>Toplam</b><b style="color:var(--accent)">${fmt(sum.k)} kcal</b></li></ul>` : '')
-    + (missing.length ? `<div class="warn">Bulunamadı: ${missing.map(esc).join(', ')} — kalorisini yazarak dene (örn. “${esc(missing[0])} 300 kcal”)</div>` : '');
-  $('#mAddAll').disabled = !items.length;
+    + (pending.length ? `<div class="muted" style="font-size:13px;margin-top:8px">İnternette aranıyor: ${pending.map(esc).join(', ')}…</div>` : '')
+    + failed.map(f => `<div class="warn">Bulunamadı: ${esc(f.seg)}${f.err ? ` (${esc(f.err)})` : ''}</div>`).join('')
+    + (failed.length ? `<button class="btn sm" style="margin-top:8px" data-act="retryOnline">Yeniden ara</button><div class="muted" style="font-size:12px;margin-top:6px">Ya da “${esc(failed[0].seg)} 300 kcal” gibi kalorisini yaz.</div>` : '');
+  $('#mAddAll').disabled = !parsed.length;
+  clearTimeout(onlineTimer);
+  const todo = missing.filter(m => !online.has(norm(m)));
+  if (todo.length) onlineTimer = setTimeout(() => lookupMissing(todo), 700);
+}
+async function lookupMissing(segs) {
+  segs.forEach(sg => online.set(norm(sg), { pending: true }));
+  if ($('#mText')) previewFood();
+  await Promise.all(segs.map(async sg => online.set(norm(sg), await resolveOnline(sg))));
+  if ($('#mText')) previewFood();
 }
 
 function profileCalc() {
@@ -356,6 +377,20 @@ const actions = {
     S.goals = { kcal: r.kcal, protein: r.protein, water: r.water };
     save(); closeSheet(); render(); toast('Hedefin güncellendi');
   },
+  pvRm: el => { removed.add(el.dataset.raw); previewFood(); },
+  retryOnline: () => {
+    parseFood($('#mText').value).missing.forEach(m => { const o = online.get(norm(m)); if (o && !o.item) online.delete(norm(m)); });
+    previewFood();
+  },
+  apikey: () => {
+    openSheet(`<h3>Claude anahtarı</h3>
+      <div class="muted" style="font-size:13px">Yerel listede ve Open Food Facts’te bulunamayan yemekleri Claude tahmin eder. Anahtar yalnızca bu telefonda saklanır ve sadece api.anthropic.com’a gönderilir. Her sorgu çok az ücretlidir. Anahtarını console.anthropic.com adresinden alabilirsin.</div>
+      <label>API anahtarı</label><input id="kKey" type="password" autocomplete="off" placeholder="sk-ant-..." value="${esc(getKey())}">
+      <button class="btn primary block" style="margin-top:16px" data-act="apikeyOk">Kaydet</button>
+      ${getKey() ? '<button class="btn danger block" style="margin-top:10px" data-act="apikeyDel">Anahtarı sil</button>' : ''}`);
+  },
+  apikeyOk: () => { setKey($('#kKey').value.trim()); online.clear(); closeSheet(); toast('Kaydedildi'); },
+  apikeyDel: () => { setKey(''); online.clear(); closeSheet(); toast('Anahtar silindi'); },
   rmMeal: el => { S.meals = S.meals.filter(m => m.id !== el.dataset.id); save(); render(); },
   addWeight: () => {
     openSheet(`<h3>Kilo ekle</h3><label>Tarih</label><input id="wDate" type="date" value="${today()}" max="${today()}">

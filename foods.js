@@ -46,7 +46,7 @@ const FOODS = [
   ['biftek|kirmizi et|et|kuzu|dana', 250, 26, 0, 16, { porsiyon: 150 }],
   ['somon', 208, 20, 0, 13, { porsiyon: 150 }],
   ['ton bal', 130, 29, 0, 1, { kutu: 120, porsiyon: 100 }],
-  ['balik|levrek|cipura|hamsi', 140, 20, 0, 6, { porsiyon: 150 }],
+  ['balik|balig|levrek|cipura|hamsi', 140, 20, 0, 6, { porsiyon: 150 }],
   ['durum', 215, 12, 20, 9, { adet: 200 }],
   ['doner|iskender', 230, 19, 6, 14, { porsiyon: 150 }],
   ['lahmacun', 230, 11, 28, 8, { adet: 120 }],
@@ -98,7 +98,7 @@ const WORDNUM = { yarim: .5, ceyrek: .25, bir: 1, iki: 2, uc: 3, dort: 4, bes: 5
 
 const norm = s => s.toLocaleLowerCase('tr').replace(/ı/g, 'i').replace(/ş/g, 's').replace(/ğ/g, 'g').replace(/ü/g, 'u').replace(/ö/g, 'o').replace(/ç/g, 'c')
   .replace(/[^a-z0-9.,/\s]/g, ' ').replace(/\s+/g, ' ').trim();
-const FOOD_INDEX = FOODS.flatMap(f => f.names.map(n => ({ f, n, re: new RegExp('(^|\\s)' + n) }))).sort((a, b) => b.n.length - a.n.length);
+const FOOD_INDEX = FOODS.flatMap(f => f.names.flatMap(n => (n.endsWith('k') ? [n, n.slice(0, -1) + 'g'] : [n])).map(n => ({ f, n, re: new RegExp('(^|\\s)' + n + (n.length <= 2 ? '(?=\\s|$)' : n.length <= 3 ? '(?:lar|ler|i|u|e|a|in|un|yi|yu|la|le)?(?=\\s|$)' : '')) }))).sort((a, b) => b.n.length - a.n.length);
 
 function parseSegment(raw) {
   let s = ' ' + norm(raw) + ' ';
