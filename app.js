@@ -2,7 +2,7 @@
 /* FitTrack – antrenman, beslenme, vücut takibi. Veriler yalnızca bu cihazda (localStorage). */
 
 const KEY = 'fittrack.v1';
-const DEFAULTS = { workouts: [], meals: [], water: {}, body: [], goals: { kcal: 2200, protein: 140, water: 2500 }, profile: null, draft: null };
+const DEFAULTS = { workouts: [], meals: [], water: {}, body: [], goals: { kcal: 2200, protein: 140, water: 2500 }, profile: null, reminders: null, fired: null, draft: null };
 const EXERCISES = ['Bench Press', 'Incline Dumbbell Press', 'Squat', 'Deadlift', 'Overhead Press', 'Barbell Row', 'Pull-up', 'Lat Pulldown',
   'Biceps Curl', 'Triceps Pushdown', 'Leg Press', 'Romanian Deadlift', 'Lunge', 'Lateral Raise', 'Plank', 'Hip Thrust', 'Dips', 'Push-up'];
 const TEMPLATES = { Push: ['Bench Press', 'Overhead Press', 'Triceps Pushdown'], Pull: ['Deadlift', 'Pull-up', 'Barbell Row', 'Biceps Curl'],
@@ -57,6 +57,7 @@ function viewHome() {
   const lastW = [...S.body].sort((a, b) => a.date.localeCompare(b.date)).at(-1);
   return `
     ${S.profile ? '' : `<section class="card" style="border-color:var(--accent)"><h2>Başlayalım</h2><p style="margin:0 0 12px">Boy, kilo ve hedefine göre günlük kalori ihtiyacını hesaplayalım.</p><button class="btn primary block" data-act="profile">Kalori hedefimi hesapla</button></section>`}
+    ${coachCard()}
     <section class="card">
       <h2>Kalori</h2>
       <div class="row">
@@ -206,6 +207,7 @@ function viewProgress() {
       <h2>Ayarlar</h2>
       <button class="btn primary block" style="margin-bottom:12px" data-act="profile">Kalori hedefimi hesapla</button>
       <div class="grid2"><button class="btn" data-act="goals">Hedefleri elle düzenle</button><button class="btn" data-act="export">Verileri indir</button></div>
+      <button class="btn block" style="margin-top:12px" data-act="reminders">🔔 Hatırlatıcılar</button>
       <button class="btn block" style="margin-top:12px" data-act="apikey">Claude anahtarı (online tahmin)</button>
       <label class="btn block" style="margin-top:12px;color:var(--text);font-size:16px">Yedekten yükle<input id="importFile" type="file" accept="application/json" hidden></label>
     </section>`;
@@ -290,17 +292,17 @@ function profileCalc() {
   const v = id => num($('#' + id).value);
   const sex = $('#pSex').value, age = v('pAge'), h = v('pH'), w = v('pW');
   if (!(age > 10 && h > 100 && w > 20)) { $('#pResult').innerHTML = '<div class="muted">Bilgileri doldur…</div>'; return null; }
-  const bmr = 10 * w + 6.25 * h - 5 * age + (sex === 'm' ? 5 : -161);
+  const bmrM = v('pBmr'), bmr = bmrM > 800 ? bmrM : 10 * w + 6.25 * h - 5 * age + (sex === 'm' ? 5 : -161);
   const tdee = bmr * num($('#pAct').value);
   const kcal = Math.max(1200, Math.round((tdee + num($('#pGoal').value)) / 10) * 10);
-  const protein = Math.round(w * 1.8), water = Math.round(w * 35 / 50) * 50;
+  const protein = Math.round(w * (num($('#pGoal').value) > 0 ? 2.0 : 1.8)), water = Math.round(w * 35 / 50) * 50;
   $('#pResult').innerHTML = `<div class="grid2" style="margin-top:14px">
     <div class="card" style="margin:0"><h2>Bazal (BMR)</h2><div class="big" style="font-size:24px">${fmt(bmr)}</div></div>
     <div class="card" style="margin:0"><h2>Günlük harcama</h2><div class="big" style="font-size:24px">${fmt(tdee)}</div></div></div>
     <div class="card" style="margin:12px 0 0;border-color:var(--accent)"><h2>Günlük hedefin</h2>
       <div class="big">${fmt(kcal)}<span class="unit">kcal</span></div>
-      <div class="muted" style="font-size:13px;margin-top:6px">Protein ${protein} g · Su ${(water / 1000).toFixed(2).replace('.', ',')} L</div></div>`;
-  return { kcal, protein, water, sex, age, h, w };
+      <div class="muted" style="font-size:13px;margin-top:6px">Protein ${protein} g · Su ${(water / 1000).toFixed(2).replace('.', ',')} L${v('pFat') ? ` · Yağsız kütle ${(w * (1 - v('pFat') / 100)).toFixed(1).replace('.', ',')} kg` : ''}</div></div>`;
+  return { kcal, protein, water, sex, age, h, w, fat: v('pFat') || null, mus: v('pMus') || null, bmr: bmrM || null };
 }
 
 const actions = {
@@ -365,6 +367,11 @@ const actions = {
         <div><label>Boy (cm)</label><input id="pH" inputmode="numeric" value="${p.h || ''}"></div>
         <div><label>Kilo (kg)</label><input id="pW" inputmode="decimal" value="${p.w || lastW?.kg || ''}"></div>
       </div>
+      <div class="fields">
+        <div><label>Yağ % (ops.)</label><input id="pFat" inputmode="decimal" value="${p.fat || ''}"></div>
+        <div><label>Kas % (ops.)</label><input id="pMus" inputmode="decimal" value="${p.mus || ''}"></div>
+        <div><label>BMR (ops.)</label><input id="pBmr" inputmode="decimal" value="${p.bmr || ''}" placeholder="cihaz"></div>
+      </div>
       <label>Aktivite</label><select id="pAct">${opt(1.2, 'Hareketsiz (masa başı)', p.act)}${opt(1.375, 'Hafif (haftada 1-3 antrenman)', p.act ?? 1.375)}${opt(1.55, 'Orta (haftada 3-5)', p.act)}${opt(1.725, 'Yoğun (haftada 6-7)', p.act)}${opt(1.9, 'Çok yoğun (günde 2 antrenman / ağır iş)', p.act)}</select>
       <label>Hedef</label><select id="pGoal">${opt(-500, 'Kilo ver (−500 kcal)', p.goal)}${opt(0, 'Kilomu koru', p.goal ?? 0)}${opt(300, 'Kas yap / kilo al (+300 kcal)', p.goal)}</select>
       <div id="pResult"></div>
@@ -373,10 +380,18 @@ const actions = {
   },
   profileOk: () => {
     const r = profileCalc(); if (!r) { toast('Bilgileri doldur'); return; }
-    S.profile = { sex: r.sex, age: r.age, h: r.h, w: r.w, act: num($('#pAct').value), goal: num($('#pGoal').value) };
+    S.profile = { sex: r.sex, age: r.age, h: r.h, w: r.w, fat: r.fat, mus: r.mus, bmr: r.bmr, act: num($('#pAct').value), goal: num($('#pGoal').value) };
     S.goals = { kcal: r.kcal, protein: r.protein, water: r.water };
     save(); closeSheet(); render(); toast('Hedefin güncellendi');
   },
+  reminders: () => { openSheet(remindersHtml()); },
+  notifOn: async () => {
+    if (!notifSupported()) { toast('Bu tarayıcı desteklemiyor'); return; }
+    const r = await Notification.requestPermission();
+    if (r === 'granted') { S.reminders ||= { enabled: true, items: REMINDER_DEFAULTS.map(x => ({ ...x })) }; S.reminders.enabled = true; save(); }
+    $('#sheetBody').innerHTML = remindersHtml();
+  },
+  notifTest: () => { notify({ title: '🔔 Test', body: 'Bildirimler çalışıyor. İyi antrenmanlar!', tag: 'test' }); },
   pvRm: el => { removed.add(el.dataset.raw); previewFood(); },
   retryOnline: () => {
     parseFood($('#mText').value).missing.forEach(m => { const o = online.get(norm(m)); if (o && !o.item) online.delete(norm(m)); });
@@ -427,12 +442,19 @@ document.addEventListener('click', e => {
 document.addEventListener('input', e => {
   const t = e.target;
   if (t.id === 'mText') previewFood();
-  else if (t.closest('#sheetBody') && /^p(Sex|Age|H|W|Act|Goal)$/.test(t.id)) profileCalc();
+  else if (t.closest('#sheetBody') && /^p(Sex|Age|H|W|Act|Goal|Bmr|Fat|Mus)$/.test(t.id)) profileCalc();
   else if (t.id === 'dName' && S.draft) { S.draft.name = t.value; save(); }
   else if (t.dataset.f && S.draft) { S.draft.exercises[+t.dataset.i].sets[+t.dataset.j][t.dataset.f] = num(t.value); save(); }
 });
 
 document.addEventListener('change', e => {
+  const rm = e.target.dataset.rem;
+  if (rm) {
+    S.reminders ||= { enabled: false, items: REMINDER_DEFAULTS.map(x => ({ ...x })) };
+    if (rm === 'enabled') S.reminders.enabled = e.target.checked;
+    else S.reminders.items[+e.target.dataset.i][rm] = rm === 'on' ? e.target.checked : e.target.value;
+    save(); return;
+  }
   if (e.target.id !== 'importFile') return;
   const f = e.target.files[0]; if (!f) return;
   f.text().then(txt => {
@@ -444,4 +466,6 @@ document.addEventListener('change', e => {
 });
 
 render();
+checkReminders(); setInterval(checkReminders, 30000);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) { checkReminders(); if (tab === 'home' && $('#sheet').hidden) render(); } });
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});

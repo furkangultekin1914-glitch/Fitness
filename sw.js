@@ -1,5 +1,5 @@
-const CACHE = 'fittrack-v3';
-const ASSETS = ['./', './index.html', './styles.css', './foods.js', './online.js', './app.js', './manifest.webmanifest', './icon.svg'];
+const CACHE = 'fittrack-v4';
+const ASSETS = ['./', './index.html', './styles.css', './foods.js', './online.js', './coach.js', './app.js', './manifest.webmanifest', './icon.svg'];
 
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(CACHE).then(c => c.addAll(ASSETS)).then(() => self.skipWaiting()));
@@ -20,4 +20,9 @@ self.addEventListener('fetch', e => {
       return res;
     }).catch(() => caches.match(e.request).then(hit => hit || caches.match('./index.html')))
   );
+});
+
+self.addEventListener('notificationclick', e => {
+  e.notification.close();
+  e.waitUntil(self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then(list => (list[0] ? list[0].focus() : self.clients.openWindow('./'))));
 });

@@ -147,3 +147,10 @@ function parseFood(text) {
   }
   return { items, missing };
 }
+
+/* Eksik besin grupları için: yemeğin ilk ismi -> grup */
+const GROUP_OF = {};
+[['nuts', 'badem ceviz findik fistik|fistik ezme'], ['fruit', 'elma muz portakal mandalina cilek uzum karpuz seftali armut kiraz avokado hurma'],
+ ['veg', 'salata sebze cacik'], ['dairy', 'sut yogurt ayran kefir lor labne|beyaz peynir'], ['fish', 'somon|ton bal|balik'],
+ ['legume', 'nohut|kuru fasulye|mercimek corba|humus']].forEach(([g, names]) => names.split(/[ |]/).forEach(n => { GROUP_OF[n] = g; }));
+GROUP_OF['beyaz peynir'] = 'dairy'; GROUP_OF['kuru fasulye'] = 'legume'; GROUP_OF['mercimek corba'] = 'legume'; GROUP_OF['ton bal'] = 'fish'; GROUP_OF['fistik ezme'] = 'nuts';
