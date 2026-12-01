@@ -67,9 +67,12 @@ async function exSheet(name) {
   if (mediaUrl) URL.revokeObjectURL(mediaUrl);
   mediaUrl = blob ? URL.createObjectURL(blob) : null;
   const vid = blob && blob.type.startsWith('video/');
+  const info = EX_INFO[k], yt = 'https://www.youtube.com/results?search_query=' + encodeURIComponent(name + ' exercise form tutorial');
   openSheet(`<h3>${esc(name)}</h3>
+    ${info ? `<div style="margin-top:6px">🎯 <b>${esc(info[0])}</b></div><ul class="muted" style="font-size:14px;padding-left:18px;margin:8px 0 0">${info.slice(1).map(t => `<li>${esc(t)}</li>`).join('')}</ul>` : ''}
+    <a class="btn primary block" style="margin-top:14px" href="${yt}" target="_blank" rel="noopener noreferrer">▶ YouTube’da videosunu izle</a>
     ${blob ? (vid ? `<video src="${mediaUrl}" autoplay loop muted playsinline controls style="width:100%;border-radius:14px;max-height:55dvh;background:#000;margin-top:10px"></video>`
-        : `<img src="${mediaUrl}" alt="" style="width:100%;border-radius:14px;margin-top:10px">`) : '<div class="empty">Bu hareket için henüz video yok.</div>'}
+        : `<img src="${mediaUrl}" alt="" style="width:100%;border-radius:14px;margin-top:10px">`) : '<div class="empty" style="padding:12px 0">Kendi videonu da ekleyebilirsin.</div>'}
     <label class="btn block" style="margin-top:12px;color:var(--text);font-size:16px">${blob ? 'Videoyu değiştir' : '📹 Video / GIF ekle'}<input id="mFile" type="file" accept="video/*,image/*" hidden data-name="${esc(name)}"></label>
     ${blob ? `<button class="btn danger block" style="margin-top:10px" data-act="mediaDel" data-name="${esc(name)}">Videoyu sil</button>` : ''}
     <label>Ya da video bağlantısı (YouTube vb.)</label>
