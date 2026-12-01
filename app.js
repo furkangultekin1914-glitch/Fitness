@@ -48,7 +48,8 @@ let S = load();
 /* Kalıcılık: localStorage + IndexedDB yedeği. Depolama çalışmıyorsa (özel gezinme, gömülü önizleme vb.) uyarı gösterilir. */
 function probeStorage() { try { localStorage.setItem('fittrack.probe', '1'); localStorage.removeItem('fittrack.probe'); return true; } catch { return false; } }
 let storageOk = probeStorage();
-const idbOpen = () => new Promise((res, rej) => { const r = indexedDB.open('fittrack', 2); r.onupgradeneeded = () => { const db = r.result; if (!db.objectStoreNames.contains('kv')) db.createObjectStore('kv'); if (!db.objectStoreNames.contains('media')) db.createObjectStore('media'); }; r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); });
+let idbConn = null;
+const idbOpen = () => (idbConn ||= new Promise((res, rej) => { const r = indexedDB.open('fittrack', 2); r.onupgradeneeded = () => { const db = r.result; if (!db.objectStoreNames.contains('kv')) db.createObjectStore('kv'); if (!db.objectStoreNames.contains('media')) db.createObjectStore('media'); }; r.onsuccess = () => { r.result.onclose = () => { idbConn = null; }; res(r.result); }; r.onerror = () => { idbConn = null; rej(r.error); }; }));
 async function idbSet(v) { try { const db = await idbOpen(); db.transaction('kv', 'readwrite').objectStore('kv').put(JSON.stringify(v), 'state'); } catch {} }
 async function idbGet() { try { const db = await idbOpen(); return await new Promise(res => { const q = db.transaction('kv').objectStore('kv').get('state'); q.onsuccess = () => res(q.result || null); q.onerror = () => res(null); }); } catch { return null; } }
 function save() {
@@ -405,28 +406,45 @@ function mealSheet() {
   setTimeout(() => $('#mText')?.focus(), 50);
 }
 let parsed = [];
-const online = new Map();   // norm(segment) -> {pending} | {item} | {err}
+const online = new Map();   // norm(segment) -> {pending} | {item} | {err}   (Claude anahtarı yoksa: Open Food Facts)
 const removed = new Set();  // önizlemeden çıkarılan satırlar
-let onlineTimer;
+const aiCache = new Map();  // tam metin -> {pending} | {items} | {err}
+let onlineTimer, aiTimer;
+const aiMode = () => !!getKey() && S.aiFirst !== false;
 function previewFood() {
-  const { items: local, missing } = parseFood($('#mText').value);
-  const items = [...local], pending = [], failed = [];
-  for (const seg of missing) {
-    const o = online.get(norm(seg));
-    if (o?.item) items.push(o.item); else if (o?.pending) pending.push(seg); else failed.push({ seg, err: o?.err });
+  const text = $('#mText').value.trim();
+  const { items: local, missing } = parseFood(text);
+  let items = [...local], pending = [], failed = [], aiLine = '';
+  const ai = aiMode() && text ? aiCache.get(text) : null;
+  if (aiMode() && text) {
+    if (ai?.items) items = [...ai.items];
+    else aiLine = ai?.err ? `<div class="warn">Claude hesaplayamadı (${esc(ai.err)}). Yerel tahmin gösteriliyor. <button class="btn sm" data-act="retryAi">Yeniden dene</button></div>`
+      : '<div class="muted" style="font-size:13px;margin-top:8px">🤖 Claude hesaplıyor… (şimdilik yerel tahmin)</div>';
+  } else {
+    for (const seg of missing) {
+      const o = online.get(norm(seg));
+      if (o?.item) items.push(o.item); else if (o?.pending) pending.push(seg); else failed.push({ seg, err: o?.err });
+    }
   }
   parsed = items.filter(i => !removed.has(i.raw));
   const sum = parsed.reduce((a, i) => ({ k: a.k + i.kcal, p: a.p + i.p, c: a.c + i.c, f: a.f + i.f }), { k: 0, p: 0, c: 0, f: 0 });
-  $('#mPreview').innerHTML = (parsed.length ? `<ul class="list" style="margin-top:8px">${parsed.map(i => `<li><div><b>${esc(i.raw)}</b><div class="sub">${i.grams ? fmt(i.grams) + ' g · ' : ''}P ${fmt(i.p)} · K ${fmt(i.c)} · Y ${fmt(i.f)}${i.src ? `<br>${esc(i.src)}` : ''}</div></div>
+  $('#mPreview').innerHTML = (parsed.length ? `<ul class="list" style="margin-top:8px">${parsed.map(i => `<li><div><b>${esc(i.raw)}</b><div class="sub">${i.grams ? fmt(i.grams) + ' g · ' : ''}P ${fmt(i.p)} · K ${fmt(i.c)} · Y ${fmt(i.f)}${i.note ? ` · ${esc(i.note)}` : ''}${i.src ? `<br>${esc(i.src)}` : ''}</div></div>
       <div class="row"><b>${fmt(i.kcal)}</b><button class="iconbtn" data-act="pvRm" data-raw="${esc(i.raw)}" aria-label="Çıkar">✕</button></div></li>`).join('')}
       <li><b>Toplam</b><b style="color:var(--accent)">${fmt(sum.k)} kcal</b></li></ul>` : '')
+    + aiLine
     + (pending.length ? `<div class="muted" style="font-size:13px;margin-top:8px">İnternette aranıyor: ${pending.map(esc).join(', ')}…</div>` : '')
     + failed.map(f => `<div class="warn">Bulunamadı: ${esc(f.seg)}${f.err ? ` (${esc(f.err)})` : ''}</div>`).join('')
-    + (failed.length ? `<button class="btn sm" style="margin-top:8px" data-act="retryOnline">Yeniden ara</button><div class="muted" style="font-size:12px;margin-top:6px">Ya da “${esc(failed[0].seg)} 300 kcal” gibi kalorisini yaz.</div>` : '');
+    + (failed.length ? `<button class="btn sm" style="margin-top:8px" data-act="retryOnline">Yeniden ara</button><div class="muted" style="font-size:12px;margin-top:6px">Ya da “${esc(failed[0].seg)} 300 kcal” gibi kalorisini yaz. Daha doğru sonuç için İlerleme → Claude anahtarı ekle.</div>` : '');
   $('#mAddAll').disabled = !parsed.length;
-  clearTimeout(onlineTimer);
-  const todo = missing.filter(m => !online.has(norm(m)));
-  if (todo.length) onlineTimer = setTimeout(() => lookupMissing(todo), 700);
+  clearTimeout(onlineTimer); clearTimeout(aiTimer);
+  if (aiMode()) { if (text && !ai) aiTimer = setTimeout(() => runAi(text), 1200); }
+  else { const todo = missing.filter(m => !online.has(norm(m))); if (todo.length) onlineTimer = setTimeout(() => lookupMissing(todo), 700); }
+}
+async function runAi(text) {
+  aiCache.set(text, { pending: true }); if ($('#mText')) previewFood();
+  try { const items = await claudeParse(text); aiCache.set(text, items.length ? { items } : { err: 'sonuç boş' }); }
+  catch (e) { aiCache.set(text, { err: e.message === 'Failed to fetch' ? 'ulaşılamadı' : e.message }); }
+  if ($('#mText') && $('#mText').value.trim() === text) previewFood();
 }
 async function lookupMissing(segs) {
   segs.forEach(sg => online.set(norm(sg), { pending: true }));
@@ -571,6 +589,7 @@ const actions = {
     $('#sheetBody').innerHTML = remindersHtml();
   },
   notifTest: () => { notify({ title: '🔔 Test', body: 'Bildirimler çalışıyor. İyi antrenmanlar!', tag: 'test' }); },
+  retryAi: () => { aiCache.delete($('#mText').value.trim()); previewFood(); },
   pvRm: el => { removed.add(el.dataset.raw); previewFood(); },
   retryOnline: () => {
     parseFood($('#mText').value).missing.forEach(m => { const o = online.get(norm(m)); if (o && !o.item) online.delete(norm(m)); });
@@ -578,13 +597,14 @@ const actions = {
   },
   apikey: () => {
     openSheet(`<h3>Claude anahtarı</h3>
-      <div class="muted" style="font-size:13px">Yerel listede ve Open Food Facts’te bulunamayan yemekleri Claude tahmin eder. Anahtar yalnızca bu telefonda saklanır ve sadece api.anthropic.com’a gönderilir. Her sorgu çok az ücretlidir. Anahtarını console.anthropic.com adresinden alabilirsin.</div>
+      <div class="muted" style="font-size:13px">Anahtar girilince yazdığın yemekleri (ör. “3 yumurtalı menemen”) Claude pişirme yöntemini de hesaba katarak tahmin eder; internet ya da anahtar yoksa yerel liste kullanılır. Anahtar yalnızca bu telefonda saklanır ve sadece api.anthropic.com’a gönderilir. Her sorgu çok az ücretlidir. Anahtarını console.anthropic.com adresinden alabilirsin.</div>
       <label>API anahtarı</label><input id="kKey" type="password" autocomplete="off" placeholder="sk-ant-..." value="${esc(getKey())}">
+      <label class="row" style="color:var(--text);font-size:16px;margin:14px 0 0"><input type="checkbox" data-ai="on" ${S.aiFirst !== false ? 'checked' : ''}> Yemekleri önce Claude ile hesapla</label>
       <button class="btn primary block" style="margin-top:16px" data-act="apikeyOk">Kaydet</button>
       ${getKey() ? '<button class="btn danger block" style="margin-top:10px" data-act="apikeyDel">Anahtarı sil</button>' : ''}`);
   },
-  apikeyOk: () => { setKey($('#kKey').value.trim()); online.clear(); closeSheet(); toast('Kaydedildi'); },
-  apikeyDel: () => { setKey(''); online.clear(); closeSheet(); toast('Anahtar silindi'); },
+  apikeyOk: () => { setKey($('#kKey').value.trim()); online.clear(); aiCache.clear(); closeSheet(); toast('Kaydedildi'); },
+  apikeyDel: () => { setKey(''); online.clear(); aiCache.clear(); closeSheet(); toast('Anahtar silindi'); },
   rmMeal: el => { S.meals = S.meals.filter(m => m.id !== el.dataset.id); save(); render(); },
   addWeight: () => {
     openSheet(`<h3>Kilo ekle</h3><label>Tarih</label><input id="wDate" type="date" value="${today()}" max="${today()}">
@@ -650,6 +670,7 @@ document.addEventListener('input', e => {
 });
 
 document.addEventListener('change', async e => {
+  if (e.target.dataset.ai === 'on') { S.aiFirst = e.target.checked; save(); aiCache.clear(); return; }
   if (e.target.dataset.ntfy === 'on') { ntfyState().on = e.target.checked; save(); syncNtfy(); return; }
   const rm = e.target.dataset.rem;
   if (rm) {
@@ -670,5 +691,5 @@ document.addEventListener('change', async e => {
 
 render(); restoreFromIdb();
 checkReminders(); syncNtfy(); setInterval(checkReminders, 30000); setInterval(syncNtfy, 600000);
-document.addEventListener('visibilitychange', () => { if (!document.hidden) { checkReminders(); syncNtfy(); if (tab === 'home' && $('#sheet').hidden) render(); } });
+document.addEventListener('visibilitychange', () => { if (document.hidden) idbSet(S); if (!document.hidden) { checkReminders(); syncNtfy(); if (tab === 'home' && $('#sheet').hidden) render(); } });
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
