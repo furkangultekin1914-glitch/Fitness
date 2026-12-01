@@ -1,7 +1,8 @@
 'use strict';
 /* Yazıdan kalori hesaplama. Değerler 100 g için yaklaşık: [isimler, kcal, protein, karb, yağ, {birim: gram}] (ilk birim varsayılan) */
 const FOODS = [
-  ['yumurta|omlet|sahanda', 155, 13, 1.1, 11, { adet: 50 }],
+  ['yumurta|sahanda', 155, 13, 1.1, 11, { adet: 50 }],
+  ['omlet', 154, 10.6, 0.6, 11.7, { porsiyon: 200, yumurta: 80 }],
   ['beyaz peynir|peynir', 264, 17, 1.5, 21, { dilim: 30 }],
   ['kasar', 330, 25, 1, 25, { dilim: 20 }],
   ['lor', 98, 11, 3.5, 4, { kasik: 25, kase: 150 }],
@@ -18,7 +19,7 @@ const FOODS = [
   ['pogaca', 360, 8, 40, 19, { adet: 70 }],
   ['borek', 300, 9, 30, 16, { dilim: 100, porsiyon: 150 }],
   ['tost', 280, 13, 28, 13, { adet: 130 }],
-  ['menemen', 110, 6, 5, 7, { porsiyon: 200, tabak: 250 }],
+  ['menemen', 110, 6, 5, 7, { porsiyon: 200, tabak: 250, yumurta: 170 }],
   ['sucuk', 450, 20, 2, 40, { dilim: 10 }],
   ['sosis', 300, 12, 3, 27, { adet: 40 }],
   ['yulaf', 370, 13, 60, 7, { kase: 50, porsiyon: 50, kasik: 10 }],
@@ -111,7 +112,8 @@ function parseSegment(raw) {
   // özel birim ifadeleri
   let special = null;
   s = s.replace(/\b(cay|yemek|tatli|su) (kasig\w*|bardag\w*)/g, (_, a, b) => { special = a + ' ' + b.slice(0, 4); return ' ' + (b.startsWith('kas') ? 'kasik' : 'bardak') + ' '; });
-  const hit = FOOD_INDEX.find(x => x.re.test(s));
+  const eggy = /\byumurtal/.test(s);   // "3 yumurtalı omlet": 3 = yumurta sayısı
+  const hit = (eggy && FOOD_INDEX.find(x => x.re.test(s) && x.f.names[0] !== 'yumurta' && x.f.u.yumurta)) || FOOD_INDEX.find(x => x.re.test(s));
   if (!hit) return null;
   const food = hit.f;
   let grams = null;
@@ -126,8 +128,8 @@ function parseSegment(raw) {
     if (q === null) for (const w of s.trim().split(' ')) if (w in WORDNUM) { q = WORDNUM[w]; break; }
     if (/\bbucuk/.test(s)) q = (q ?? 1) + .5;
     q = q ?? 1;
-    let unit = null;
-    for (const w of s.trim().split(' ')) { const u = UNIT_STEMS.find(([st]) => w.startsWith(st)); if (u) { unit = u[1]; break; } }
+    let unit = (eggy && food.u.yumurta) ? 'yumurta' : null;
+    if (!unit) for (const w of s.trim().split(' ')) { const u = UNIT_STEMS.find(([st]) => w.startsWith(st)); if (u) { unit = u[1]; break; } }
     const def = Object.keys(food.u)[0];
     if (!unit || unit === 'adet') unit = (unit === 'adet' && food.u.adet) ? 'adet' : (food.u[unit || def] ? (unit || def) : def);
     let per = food.u[unit] ?? GENERIC[unit] ?? food.u[def];
