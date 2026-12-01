@@ -2,7 +2,7 @@
 /* FitTrack – antrenman, beslenme, vücut takibi. Veriler yalnızca bu cihazda (localStorage). */
 
 const KEY = 'fittrack.v1';
-const DEFAULTS = { workouts: [], meals: [], water: {}, body: [], goals: { kcal: 2200, protein: 140, water: 2500 }, profile: null, program: null, media: {}, links: {}, reminders: null, fired: null, ntfy: null, draft: null };
+const DEFAULTS = { workouts: [], meals: [], water: {}, body: [], goals: { kcal: 2200, protein: 140, water: 2500 }, profile: null, program: null, reminders: null, fired: null, ntfy: null, draft: null };
 const EXERCISES = ['Chest Press', 'Peck Fly Machine', 'Cable Lateral Raise', 'Dumbbell Front Raise', 'Shoulder Press Machine', 'Overhead Triceps Extension', 'Incline Biceps Curl', 'Seated Cable Row', 'Face Pull', 'Hammer Curl', 'Leg Extension', 'Seated Leg Curl', 'Hack Squat Machine', 'Hip Thrust Machine', 'Hip Abduction Machine', 'Standing Calf Raise Machine', 'Seated Calf Raise', 'Bench Press', 'Incline Dumbbell Press', 'Squat', 'Deadlift', 'Overhead Press', 'Barbell Row', 'Pull-up', 'Lat Pulldown',
   'Biceps Curl', 'Triceps Pushdown', 'Leg Press', 'Romanian Deadlift', 'Lunge', 'Lateral Raise', 'Plank', 'Hip Thrust', 'Dips', 'Push-up'];
 const TEMPLATES = { Push: ['Bench Press', 'Overhead Press', 'Triceps Pushdown'], Pull: ['Deadlift', 'Pull-up', 'Barbell Row', 'Biceps Curl'],
@@ -56,29 +56,14 @@ function save() {
   try { localStorage.setItem(KEY, JSON.stringify(S)); } catch { if (storageOk) { storageOk = false; render(); } }
   idbSet(S);
 }
-/* Hareket videoları: yalnızca bu cihazda (IndexedDB 'media'); anahtar = hareket adı (küçük harf) */
+/* Hareket bilgisi: çalışan kaslar + form ipuçları */
 const exKey = n => n.trim().toLowerCase();
-async function mediaPut(k, file) { const db = await idbOpen(); return new Promise((res, rej) => { const tx = db.transaction('media', 'readwrite'); tx.objectStore('media').put(file, k); tx.oncomplete = res; tx.onerror = () => rej(tx.error); }); }
-async function mediaGet(k) { try { const db = await idbOpen(); return await new Promise(res => { const q = db.transaction('media').objectStore('media').get(k); q.onsuccess = () => res(q.result || null); q.onerror = () => res(null); }); } catch { return null; } }
-async function mediaDel(k) { const db = await idbOpen(); return new Promise((res, rej) => { const tx = db.transaction('media', 'readwrite'); tx.objectStore('media').delete(k); tx.oncomplete = res; tx.onerror = () => rej(tx.error); }); }
-let mediaUrl = null;
-async function exSheet(name) {
-  const k = exKey(name), blob = await mediaGet(k), link = S.links?.[k] || '';
-  if (mediaUrl) URL.revokeObjectURL(mediaUrl);
-  mediaUrl = blob ? URL.createObjectURL(blob) : null;
-  const vid = blob && blob.type.startsWith('video/');
-  const info = EX_INFO[k], yt = 'https://www.youtube.com/results?search_query=' + encodeURIComponent(name + ' exercise form tutorial');
+function exSheet(name) {
+  const info = EX_INFO[exKey(name)];
   openSheet(`<h3>${esc(name)}</h3>
-    ${info ? `<div style="margin-top:6px">🎯 <b>${esc(info[0])}</b></div><ul class="muted" style="font-size:14px;padding-left:18px;margin:8px 0 0">${info.slice(1).map(t => `<li>${esc(t)}</li>`).join('')}</ul>` : ''}
-    <a class="btn primary block" style="margin-top:14px" href="${yt}" target="_blank" rel="noopener noreferrer">▶ YouTube’da videosunu izle</a>
-    ${blob ? (vid ? `<video src="${mediaUrl}" autoplay loop muted playsinline controls style="width:100%;border-radius:14px;max-height:55dvh;background:#000;margin-top:10px"></video>`
-        : `<img src="${mediaUrl}" alt="" style="width:100%;border-radius:14px;margin-top:10px">`) : '<div class="empty" style="padding:12px 0">Kendi videonu da ekleyebilirsin.</div>'}
-    <label class="btn block" style="margin-top:12px;color:var(--text);font-size:16px">${blob ? 'Videoyu değiştir' : '📹 Video / GIF ekle'}<input id="mFile" type="file" accept="video/*,image/*" hidden data-name="${esc(name)}"></label>
-    ${blob ? `<button class="btn danger block" style="margin-top:10px" data-act="mediaDel" data-name="${esc(name)}">Videoyu sil</button>` : ''}
-    <label>Ya da video bağlantısı (YouTube vb.)</label>
-    <div class="row"><input id="mLink" type="url" inputmode="url" placeholder="https://..." value="${esc(link)}"><button class="btn sm" data-act="linkOk" data-name="${esc(name)}">Kaydet</button></div>
-    ${link ? `<a class="btn block" style="margin-top:10px" href="${esc(link)}" target="_blank" rel="noopener noreferrer">▶ Bağlantıyı aç</a>` : ''}
-    <div class="muted" style="font-size:12px;margin-top:10px">Videolar yalnızca bu telefonda saklanır; yedek dosyasına dahil olmaz. Aynı isimli hareket her günde aynı videoyu kullanır.</div>`);
+    ${info ? `<div style="margin-top:8px">🎯 <b>${esc(info[0])}</b></div><ul class="muted" style="font-size:14px;padding-left:18px;margin:10px 0 0">${info.slice(1).map(t => `<li>${esc(t)}</li>`).join('')}</ul>
+      <div class="muted" style="font-size:12px;margin-top:14px">Genel bilgidir; ağrı ya da sakatlığın varsa antrenörüne danış.</div>`
+      : '<div class="empty">Bu hareket için bilgi yok.</div>'}`);
 }
 async function restoreFromIdb() {
   const raw = await idbGet(); if (!raw) return;
@@ -96,8 +81,7 @@ function toast(msg) {
   clearTimeout(toast.t); toast.t = setTimeout(() => (t.hidden = true), 1800);
 }
 function openSheet(html) { $('#sheetBody').innerHTML = html; $('#sheet').hidden = false; }
-function closeSheet() {
-  if (mediaUrl) { URL.revokeObjectURL(mediaUrl); mediaUrl = null; } $('#sheet').hidden = true; $('#sheetBody').innerHTML = ''; }
+function closeSheet() { $('#sheet').hidden = true; $('#sheetBody').innerHTML = ''; }
 $('#sheet').addEventListener('click', e => { if (e.target.closest('[data-close]')) closeSheet(); });
 
 const ring = (pct, label, color) => `<div class="ring" style="--p:${Math.min(100, pct)};--c:${color || 'var(--accent)'}"><span>${label}</span></div>`;
@@ -188,7 +172,7 @@ function viewDraft() {
     </section>
     ${d.exercises.map((e, i) => `
       <section class="card">
-        <div class="exhead"><b>${esc(e.name)}</b><div class="row"><button class="iconbtn" style="${S.media?.[exKey(e.name)] || S.links?.[exKey(e.name)] ? 'color:var(--accent)' : ''}" data-act="exInfo" data-i="${i}" aria-label="Nasıl yapılır">▶</button><button class="iconbtn" data-act="rmEx" data-i="${i}" aria-label="Egzersizi sil">✕</button></div></div>
+        <div class="exhead"><b>${esc(e.name)}</b><div class="row"><button class="iconbtn" data-act="exInfo" data-i="${i}" aria-label="Hareket bilgisi">ℹ️</button><button class="iconbtn" data-act="rmEx" data-i="${i}" aria-label="Egzersizi sil">✕</button></div></div>
         ${(() => { const l = lastSets(e.name); return (e.target || l) ? `<div class="muted" style="font-size:12px;margin-top:2px">${e.target ? 'Hedef ' + esc(e.target) : ''}${e.target && l ? ' · ' : ''}${l ? 'Geçen: ' + l.slice(0, 5).map(x => `${x.reps}×${String(x.kg).replace('.', ',')}`).join(' · ') : ''}</div>` : ''; })()}
         <div class="setrow muted" style="font-size:12px;margin-top:10px"><span></span><span style="text-align:center">TEKRAR</span><span style="text-align:center">KG</span><span></span></div>
         ${e.sets.map((s, j) => `
@@ -507,13 +491,6 @@ const actions = {
     save(); closeSheet(); render();
   },
   exInfo: el => { exSheet(S.draft.exercises[+el.dataset.i].name); },
-  mediaDel: async el => { if (!confirm('Video silinsin mi?')) return; const n = el.dataset.name; await mediaDel(exKey(n)); delete S.media[exKey(n)]; save(); exSheet(n); render(); },
-  linkOk: el => {
-    const n = el.dataset.name, v = $('#mLink').value.trim(), k = exKey(n);
-    if (v && !/^https?:\/\//i.test(v)) { toast('Bağlantı http ile başlamalı'); return; }
-    S.links ||= {}; if (v) S.links[k] = v; else delete S.links[k];
-    save(); exSheet(n); render();
-  },
   togSet: el => { const st = S.draft.exercises[+el.dataset.i].sets[+el.dataset.j]; st.done = !st.done; save(); render(); },
   rmEx: el => { S.draft.exercises.splice(+el.dataset.i, 1); save(); render(); },
   addSet: el => { const e = S.draft.exercises[+el.dataset.i]; const l = e.sets.at(-1) || { reps: 0, kg: 0 }; e.sets.push({ reps: l.reps, kg: l.kg }); save(); render(); },
@@ -673,13 +650,6 @@ document.addEventListener('input', e => {
 });
 
 document.addEventListener('change', async e => {
-  if (e.target.id === 'mFile') {
-    const f = e.target.files[0], n = e.target.dataset.name; if (!f) return;
-    if (!/^(video|image)\//.test(f.type)) { toast('Video ya da GIF seç'); return; }
-    if (f.size > 80 * 1024 * 1024) { toast('Dosya 80 MB’tan büyük'); return; }
-    try { await mediaPut(exKey(n), f); S.media ||= {}; S.media[exKey(n)] = 1; save(); toast('Video eklendi'); render(); } catch { toast('Video kaydedilemedi'); }
-    exSheet(n); return;
-  }
   if (e.target.dataset.ntfy === 'on') { ntfyState().on = e.target.checked; save(); syncNtfy(); return; }
   const rm = e.target.dataset.rem;
   if (rm) {
