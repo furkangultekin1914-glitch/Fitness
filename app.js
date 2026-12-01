@@ -2,7 +2,7 @@
 /* FitTrack – antrenman, beslenme, vücut takibi. Veriler yalnızca bu cihazda (localStorage). */
 
 const KEY = 'fittrack.v1';
-const DEFAULTS = { workouts: [], meals: [], water: {}, body: [], goals: { kcal: 2200, protein: 140, water: 2500 }, profile: null, program: null, reminders: null, fired: null, ntfy: null, draft: null };
+const DEFAULTS = { workouts: [], meals: [], water: {}, body: [], goals: { kcal: 2200, protein: 140, water: 2500 }, profile: null, program: null, custom: [], customSeeded: 0, reminders: null, fired: null, ntfy: null, draft: null };
 const EXERCISES = ['Chest Press', 'Peck Fly Machine', 'Cable Lateral Raise', 'Dumbbell Front Raise', 'Shoulder Press Machine', 'Overhead Triceps Extension', 'Incline Biceps Curl', 'Seated Cable Row', 'Face Pull', 'Hammer Curl', 'Leg Extension', 'Seated Leg Curl', 'Hack Squat Machine', 'Hip Thrust Machine', 'Hip Abduction Machine', 'Standing Calf Raise Machine', 'Seated Calf Raise', 'Bench Press', 'Incline Dumbbell Press', 'Squat', 'Deadlift', 'Overhead Press', 'Barbell Row', 'Pull-up', 'Lat Pulldown',
   'Biceps Curl', 'Triceps Pushdown', 'Leg Press', 'Romanian Deadlift', 'Lunge', 'Lateral Raise', 'Plank', 'Hip Thrust', 'Dips', 'Push-up'];
 const TEMPLATES = { Push: ['Bench Press', 'Overhead Press', 'Triceps Pushdown'], Pull: ['Deadlift', 'Pull-up', 'Barbell Row', 'Biceps Curl'],
@@ -69,9 +69,21 @@ function exSheet(name) {
 async function restoreFromIdb() {
   const raw = await idbGet(); if (!raw) return;
   let d; try { d = JSON.parse(raw); } catch { return; }
-  if ((d.savedAt || 0) > (S.savedAt || 0)) { S = { ...structuredClone(DEFAULTS), ...d }; try { localStorage.setItem(KEY, JSON.stringify(S)); } catch {} render(); toast('Veriler geri yüklendi'); }
+  if ((d.savedAt || 0) > (S.savedAt || 0)) { S = { ...structuredClone(DEFAULTS), ...d }; setCustomFoods(S.custom); try { localStorage.setItem(KEY, JSON.stringify(S)); } catch {} render(); toast('Veriler geri yüklendi'); }
 }
 try { navigator.storage?.persist?.(); } catch {}
+
+/* Hazır "Kendi yemeklerim" (ürün etiketlerinden; düzenlenebilir). Değerler porsiyon başınadır. */
+const CUSTOM_PRESETS = [
+  { name: 'Bahs Öğün Tozu Cookies Dream (60 g, suyla)', keys: 'bahs öğün tozu, bahs cookie, öğün tozu, bahs cookies dream', grams: 60, kcal: 248, p: 25, c: 15.5, f: 9.4,
+    note: 'Kaynak: bahs. etiketi (internet): 60 g = 248 kcal, 15,45 g karb., 9,43 g yağ. Protein etiket özetinde yoktu, kaloriden türetildi (≈25 g); kutudan doğrula.' },
+  { name: 'Bahs Öğün Tozu Cookies Dream + 250 ml süt', keys: 'sütlü öğün tozu, öğün tozu sütlü, öğün tozu süt, bahs sütlü, bahs öğün tozu sütlü, bahs öğün tozu süt, bahs cookie sütlü', grams: 310, kcal: 400, p: 33, c: 27.5, f: 17.7,
+    note: '60 g toz + 250 ml tam yağlı süt (suyun yerine) varsayıldı: 248 + 152 kcal. Süt miktarın farklıysa düzenle.' },
+  { name: 'BigJoy Big Whey Classic Çikolata (1 ölçek 33 g, suyla)', keys: 'bigjoy, big joy, bigjoy protein shake, bigjoy shake, bigjoy çikolata, protein shake, bigjoy whey, big whey', grams: 33, kcal: 126, p: 24.1, c: 3.4, f: 1.8,
+    note: 'Kaynak: Decathlon/Aminocu ürün sayfaları: 33 g = 126 kcal, 24,1 g protein. Karbonhidrat ve yağ sayfalarda yoktu; kaloriden tahmin edildi (≈3,4 g / 1,8 g); kutudan doğrula.' },
+];
+if (!S.customSeeded) { S.custom = [...(S.custom || []), ...CUSTOM_PRESETS.map(p => ({ ...p, id: uid() }))]; S.customSeeded = 1; save(); }
+setCustomFoods(S.custom);
 
 let tab = 'home';
 let foodDate = today();
@@ -264,6 +276,7 @@ function viewProgress() {
       <h2>Ayarlar</h2>
       <button class="btn primary block" style="margin-bottom:12px" data-act="profile">Kalori hedefimi hesapla</button>
       <div class="grid2"><button class="btn" data-act="goals">Hedefleri elle düzenle</button><button class="btn" data-act="export">Verileri indir</button></div>
+      <button class="btn block" style="margin-top:12px" data-act="custom">⭐ Kendi yemeklerim</button>
       <button class="btn block" style="margin-top:12px" data-act="reminders">🔔 Hatırlatıcılar</button>
       <button class="btn block" style="margin-top:12px" data-act="apikey">Claude anahtarı (online tahmin)</button>
       <label class="btn block" style="margin-top:12px;color:var(--text);font-size:16px">Yedekten yükle<input id="importFile" type="file" accept="application/json" hidden></label>
@@ -388,6 +401,7 @@ function mealSheet() {
   const recent = [...new Map([...S.meals].reverse().map(m => [m.name.toLowerCase(), m])).values()].slice(0, 8);
   openSheet(`<h3>Ne yedin?</h3>
     <div class="muted" style="font-size:13px">Serbest yaz: “2 yumurta, 1 tabak pilav, yarım ekmek, 200 g tavuk”. Bulamazsa “pizza 450 kcal” yaz.</div>
+    ${S.custom?.length ? `<div class="muted" style="font-size:12px;margin-top:12px">⭐ Kendi yemeklerim</div><div class="chips" style="margin-top:6px">${S.custom.map(c => `<button class="chip" data-act="useCustom" data-id="${c.id}">${esc(c.name.split('(')[0].trim())}</button>`).join('')}</div>` : ''}
     <label>Yediklerin</label><textarea id="mText" placeholder="örn. 2 yumurta, 3 dilim ekmek, 1 bardak süt" autocomplete="off"></textarea>
     <div id="mPreview"></div>
     <button class="btn primary block" id="mAddAll" style="margin-top:14px" data-act="parseAdd" disabled>Günlüğe ekle</button>
@@ -451,6 +465,15 @@ async function lookupMissing(segs) {
   if ($('#mText')) previewFood();
   await Promise.all(segs.map(async sg => online.set(norm(sg), await resolveOnline(sg))));
   if ($('#mText')) previewFood();
+}
+
+function customSheet() {
+  const list = S.custom || [], r1 = x => Math.round(x * 10) / 10;
+  openSheet(`<h3>⭐ Kendi yemeklerim</h3><div class="muted" style="font-size:13px">Ürünün değerlerini bir kez gir; sonra “1 öğün tozu” yazman yeterli. Yerleşik listeden önce bunlara bakılır.</div>
+    ${list.length ? `<ul class="list">${list.map(c => `<li style="align-items:flex-start"><div style="min-width:0"><b>${esc(c.name)}</b>
+      <div class="sub">${r1(c.grams)} g · ${fmt(c.kcal)} kcal · P ${r1(c.p)} · K ${r1(c.c)} · Y ${r1(c.f)}</div>${c.note ? `<div class="sub">${esc(c.note)}</div>` : ''}</div>
+      <div class="row"><button class="iconbtn" data-act="customEdit" data-id="${c.id}" aria-label="Düzenle">✎</button><button class="iconbtn" data-act="customDel" data-id="${c.id}" aria-label="Sil">✕</button></div></li>`).join('')}</ul>` : '<div class="empty">Henüz yok.</div>'}
+    <button class="btn primary block" style="margin-top:14px" data-act="customEdit">+ Yeni yemek</button>`);
 }
 
 function profileCalc() {
@@ -589,6 +612,31 @@ const actions = {
     $('#sheetBody').innerHTML = remindersHtml();
   },
   notifTest: () => { notify({ title: '🔔 Test', body: 'Bildirimler çalışıyor. İyi antrenmanlar!', tag: 'test' }); },
+  useCustom: el => {
+    const c = S.custom.find(x => x.id === el.dataset.id); if (!c) return;
+    const key = (c.keys || '').split(',')[0].trim() || c.name, t = $('#mText');
+    t.value = (t.value.trim() ? t.value.trim() + ', ' : '') + '1 ' + key; previewFood();
+  },
+  custom: () => customSheet(),
+  customEdit: el => {
+    const c = S.custom.find(x => x.id === el.dataset.id) || { name: '', keys: '', grams: '', kcal: '', p: '', c: '', f: '', note: '' };
+    openSheet(`<h3>${c.id ? 'Yemeği düzenle' : 'Yeni yemek'}</h3><div class="muted" style="font-size:13px">Ürünün kutusundaki <b>porsiyon başına</b> değerleri gir.</div>
+      <label>Ad</label><input id="cName" maxlength="60" value="${esc(c.name)}" placeholder="örn. Bahs öğün tozu">
+      <label>Yazınca tanınacak kelimeler (virgülle)</label><input id="cKeys" value="${esc(c.keys)}" placeholder="örn. bahs, öğün tozu">
+      <div class="fields"><div><label>Porsiyon (g/ml)</label><input id="cG" inputmode="decimal" value="${c.grams}"></div><div><label>Kalori</label><input id="cK" inputmode="decimal" value="${c.kcal}"></div><div><label>Protein g</label><input id="cP" inputmode="decimal" value="${c.p}"></div></div>
+      <div class="fields"><div><label>Karb. g</label><input id="cC" inputmode="decimal" value="${c.c}"></div><div><label>Yağ g</label><input id="cF" inputmode="decimal" value="${c.f}"></div><div></div></div>
+      <label>Not (ops.)</label><input id="cNote" maxlength="200" value="${esc(c.note || '')}">
+      <button class="btn primary block" style="margin-top:16px" data-act="customSave" data-id="${c.id || ''}">Kaydet</button>
+      <button class="btn block" style="margin-top:10px" data-act="custom">Geri</button>`);
+  },
+  customSave: el => {
+    const v = id => num($('#' + id).value), name = $('#cName').value.trim(), grams = v('cG'), kcal = v('cK');
+    if (!name || !(grams > 0) || !(kcal >= 0) || !$('#cK').value.trim()) { toast('Ad, porsiyon ve kalori gerekli'); return; }
+    const item = { id: el.dataset.id || uid(), name, keys: $('#cKeys').value.trim(), grams, kcal, p: v('cP'), c: v('cC'), f: v('cF'), note: $('#cNote').value.trim() };
+    S.custom = el.dataset.id ? S.custom.map(x => x.id === item.id ? item : x) : [...S.custom, item];
+    setCustomFoods(S.custom); aiCache.clear(); save(); customSheet(); toast('Kaydedildi');
+  },
+  customDel: el => { if (!confirm('Bu yemek silinsin mi?')) return; S.custom = S.custom.filter(x => x.id !== el.dataset.id); setCustomFoods(S.custom); save(); customSheet(); },
   retryAi: () => { aiCache.delete($('#mText').value.trim()); previewFood(); },
   pvRm: el => { removed.add(el.dataset.raw); previewFood(); },
   retryOnline: () => {
@@ -685,7 +733,7 @@ document.addEventListener('change', async e => {
     const d = JSON.parse(txt);
     if (!d || !Array.isArray(d.workouts) || !Array.isArray(d.meals)) throw new Error('bad');
     if (!confirm('Mevcut veriler yedekle değiştirilsin mi?')) return;
-    S = { ...structuredClone(DEFAULTS), ...d }; save(); render(); toast('Yedek yüklendi');
+    S = { ...structuredClone(DEFAULTS), ...d }; setCustomFoods(S.custom); save(); render(); toast('Yedek yüklendi');
   }).catch(() => toast('Geçersiz yedek dosyası'));
 });
 

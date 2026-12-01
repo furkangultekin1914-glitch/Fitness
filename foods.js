@@ -2,7 +2,7 @@
 /* Yazıdan kalori hesaplama. Değerler 100 g için yaklaşık: [isimler, kcal, protein, karb, yağ, {birim: gram}] (ilk birim varsayılan) */
 const FOODS = [
   ['yumurta|sahanda', 155, 13, 1.1, 11, { adet: 50 }],
-  ['omlet', 154, 10.6, 0.6, 11.7, { porsiyon: 200, yumurta: 80 }],
+  ['omlet', 154, 10.6, 0.6, 11.7, { porsiyon: 200, yumurta: 65 }],
   ['beyaz peynir|peynir', 264, 17, 1.5, 21, { dilim: 30 }],
   ['kasar', 330, 25, 1, 25, { dilim: 20 }],
   ['lor', 98, 11, 3.5, 4, { kasik: 25, kase: 150 }],
@@ -152,13 +152,25 @@ function fuzzyFood(s) {
   return best;
 }
 
+/* Kendi yemeklerim (kullanıcı tanımlı): porsiyon başına değerler -> 100 g'a çevrilir, yerleşik listeden önceliklidir */
+let CUSTOM_INDEX = [];
+const reEsc = s => s.replace(/[.*+?^${}()|[\]\\\/,]/g, m => '\\' + m);
+function setCustomFoods(list) {
+  CUSTOM_INDEX = (list || []).flatMap(c => {
+    const g = +c.grams > 0 ? +c.grams : 100, r = 100 / g;
+    const food = { names: ['custom:' + c.id], kcal: c.kcal * r, p: c.p * r, c: c.c * r, f: c.f * r, u: { porsiyon: g, adet: g, olcek: g }, custom: c.name };
+    const keys = (c.keys && c.keys.trim() ? c.keys.split(',') : [c.name]).map(k => norm(k)).filter(k => k.length >= 3);
+    return keys.map(n => ({ f: food, n, custom: true, re: new RegExp('(^|\\s)' + reEsc(n)), modRe: /(?!)/ }));
+  });
+}
+
 function findCands(s) {
   const out = [];
-  for (const x of FOOD_INDEX) {
+  for (const x of FOOD_INDEX.concat(CUSTOM_INDEX)) {
     const mm = s.match(x.modRe);
     if (mm) { out.push({ f: x.f, len: x.n.length, pos: mm.index + mm[1].length, mod: true }); continue; }
     const m = s.match(x.re);
-    if (m) out.push({ f: x.f, len: x.n.length, pos: m.index + m[1].length, mod: false });
+    if (m) out.push({ f: x.f, len: x.n.length + (x.custom ? 100 : 0), pos: m.index + m[1].length, mod: false });
   }
   return out;
 }
@@ -206,12 +218,13 @@ function parseSegment(raw) {
   }
   const food = primary.f, name0 = food.names[0];
   let grams = gramsFor(s, food, special, eggy && !!food.u.yumurta);
+  if (food.custom) note = `⭐ ${food.custom}`;
   const main = mkItem(raw.trim(), food, grams, { note });
   // -lı/-li ekli malzemeler ana yemeğe eklenir
   const added = [];
   for (const c of cands) {
     const inside = c.pos < primary.pos + primary.len && primary.pos < c.pos + c.len;
-    const ag = c.mod && c.f !== food && !inside && !FILLED.has(name0) && ADDON[c.f.names[0]];
+    const ag = c.mod && c.f !== food && !food.custom && !inside && !FILLED.has(name0) && ADDON[c.f.names[0]];
     if (ag && !added.includes(c.f)) {
       added.push(c.f); const r = ag / 100;
       main.grams += ag; main.kcal += c.f.kcal * r; main.p += c.f.p * r; main.c += c.f.c * r; main.f += c.f.f * r;
@@ -224,7 +237,7 @@ function parseSegment(raw) {
   }
   const out = [main];
   // düz yemekler yan yana yazılmışsa ("kuru fasulye pilav") ayrı öğe olur
-  if (!COMPOSITE.has(name0)) {
+  if (!COMPOSITE.has(name0) && !food.custom) {
     const seen = new Set([food]);
     for (const c of normal) {
       if (seen.has(c.f) || (c.pos < primary.pos + primary.len && primary.pos < c.pos + c.len)) continue;
