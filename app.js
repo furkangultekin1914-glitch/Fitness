@@ -2,7 +2,7 @@
 /* FitTrack – antrenman, beslenme, vücut takibi. Veriler yalnızca bu cihazda (localStorage). */
 
 const KEY = 'fittrack.v1';
-const DEFAULTS = { workouts: [], meals: [], water: {}, body: [], goals: { kcal: 2200, protein: 140, water: 2500 }, profile: null, program: null, reminders: null, fired: null, ntfy: null, draft: null };
+const DEFAULTS = { workouts: [], meals: [], water: {}, body: [], goals: { kcal: 2200, protein: 140, water: 2500 }, profile: null, program: null, media: {}, links: {}, reminders: null, fired: null, ntfy: null, draft: null };
 const EXERCISES = ['Chest Press', 'Peck Fly Machine', 'Cable Lateral Raise', 'Dumbbell Front Raise', 'Shoulder Press Machine', 'Overhead Triceps Extension', 'Incline Biceps Curl', 'Seated Cable Row', 'Face Pull', 'Hammer Curl', 'Leg Extension', 'Seated Leg Curl', 'Hack Squat Machine', 'Hip Thrust Machine', 'Hip Abduction Machine', 'Standing Calf Raise Machine', 'Seated Calf Raise', 'Bench Press', 'Incline Dumbbell Press', 'Squat', 'Deadlift', 'Overhead Press', 'Barbell Row', 'Pull-up', 'Lat Pulldown',
   'Biceps Curl', 'Triceps Pushdown', 'Leg Press', 'Romanian Deadlift', 'Lunge', 'Lateral Raise', 'Plank', 'Hip Thrust', 'Dips', 'Push-up'];
 const TEMPLATES = { Push: ['Bench Press', 'Overhead Press', 'Triceps Pushdown'], Pull: ['Deadlift', 'Pull-up', 'Barbell Row', 'Biceps Curl'],
@@ -48,13 +48,34 @@ let S = load();
 /* Kalıcılık: localStorage + IndexedDB yedeği. Depolama çalışmıyorsa (özel gezinme, gömülü önizleme vb.) uyarı gösterilir. */
 function probeStorage() { try { localStorage.setItem('fittrack.probe', '1'); localStorage.removeItem('fittrack.probe'); return true; } catch { return false; } }
 let storageOk = probeStorage();
-const idbOpen = () => new Promise((res, rej) => { const r = indexedDB.open('fittrack', 1); r.onupgradeneeded = () => r.result.createObjectStore('kv'); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); });
+const idbOpen = () => new Promise((res, rej) => { const r = indexedDB.open('fittrack', 2); r.onupgradeneeded = () => { const db = r.result; if (!db.objectStoreNames.contains('kv')) db.createObjectStore('kv'); if (!db.objectStoreNames.contains('media')) db.createObjectStore('media'); }; r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); });
 async function idbSet(v) { try { const db = await idbOpen(); db.transaction('kv', 'readwrite').objectStore('kv').put(JSON.stringify(v), 'state'); } catch {} }
 async function idbGet() { try { const db = await idbOpen(); return await new Promise(res => { const q = db.transaction('kv').objectStore('kv').get('state'); q.onsuccess = () => res(q.result || null); q.onerror = () => res(null); }); } catch { return null; } }
 function save() {
   S.savedAt = Date.now();
   try { localStorage.setItem(KEY, JSON.stringify(S)); } catch { if (storageOk) { storageOk = false; render(); } }
   idbSet(S);
+}
+/* Hareket videoları: yalnızca bu cihazda (IndexedDB 'media'); anahtar = hareket adı (küçük harf) */
+const exKey = n => n.trim().toLowerCase();
+async function mediaPut(k, file) { const db = await idbOpen(); return new Promise((res, rej) => { const tx = db.transaction('media', 'readwrite'); tx.objectStore('media').put(file, k); tx.oncomplete = res; tx.onerror = () => rej(tx.error); }); }
+async function mediaGet(k) { try { const db = await idbOpen(); return await new Promise(res => { const q = db.transaction('media').objectStore('media').get(k); q.onsuccess = () => res(q.result || null); q.onerror = () => res(null); }); } catch { return null; } }
+async function mediaDel(k) { const db = await idbOpen(); return new Promise((res, rej) => { const tx = db.transaction('media', 'readwrite'); tx.objectStore('media').delete(k); tx.oncomplete = res; tx.onerror = () => rej(tx.error); }); }
+let mediaUrl = null;
+async function exSheet(name) {
+  const k = exKey(name), blob = await mediaGet(k), link = S.links?.[k] || '';
+  if (mediaUrl) URL.revokeObjectURL(mediaUrl);
+  mediaUrl = blob ? URL.createObjectURL(blob) : null;
+  const vid = blob && blob.type.startsWith('video/');
+  openSheet(`<h3>${esc(name)}</h3>
+    ${blob ? (vid ? `<video src="${mediaUrl}" autoplay loop muted playsinline controls style="width:100%;border-radius:14px;max-height:55dvh;background:#000;margin-top:10px"></video>`
+        : `<img src="${mediaUrl}" alt="" style="width:100%;border-radius:14px;margin-top:10px">`) : '<div class="empty">Bu hareket için henüz video yok.</div>'}
+    <label class="btn block" style="margin-top:12px;color:var(--text);font-size:16px">${blob ? 'Videoyu değiştir' : '📹 Video / GIF ekle'}<input id="mFile" type="file" accept="video/*,image/*" hidden data-name="${esc(name)}"></label>
+    ${blob ? `<button class="btn danger block" style="margin-top:10px" data-act="mediaDel" data-name="${esc(name)}">Videoyu sil</button>` : ''}
+    <label>Ya da video bağlantısı (YouTube vb.)</label>
+    <div class="row"><input id="mLink" type="url" inputmode="url" placeholder="https://..." value="${esc(link)}"><button class="btn sm" data-act="linkOk" data-name="${esc(name)}">Kaydet</button></div>
+    ${link ? `<a class="btn block" style="margin-top:10px" href="${esc(link)}" target="_blank" rel="noopener noreferrer">▶ Bağlantıyı aç</a>` : ''}
+    <div class="muted" style="font-size:12px;margin-top:10px">Videolar yalnızca bu telefonda saklanır; yedek dosyasına dahil olmaz. Aynı isimli hareket her günde aynı videoyu kullanır.</div>`);
 }
 async function restoreFromIdb() {
   const raw = await idbGet(); if (!raw) return;
@@ -72,7 +93,8 @@ function toast(msg) {
   clearTimeout(toast.t); toast.t = setTimeout(() => (t.hidden = true), 1800);
 }
 function openSheet(html) { $('#sheetBody').innerHTML = html; $('#sheet').hidden = false; }
-function closeSheet() { $('#sheet').hidden = true; $('#sheetBody').innerHTML = ''; }
+function closeSheet() {
+  if (mediaUrl) { URL.revokeObjectURL(mediaUrl); mediaUrl = null; } $('#sheet').hidden = true; $('#sheetBody').innerHTML = ''; }
 $('#sheet').addEventListener('click', e => { if (e.target.closest('[data-close]')) closeSheet(); });
 
 const ring = (pct, label, color) => `<div class="ring" style="--p:${Math.min(100, pct)};--c:${color || 'var(--accent)'}"><span>${label}</span></div>`;
@@ -163,7 +185,7 @@ function viewDraft() {
     </section>
     ${d.exercises.map((e, i) => `
       <section class="card">
-        <div class="exhead"><b>${esc(e.name)}</b><button class="iconbtn" data-act="rmEx" data-i="${i}" aria-label="Egzersizi sil">✕</button></div>
+        <div class="exhead"><b>${esc(e.name)}</b><div class="row"><button class="iconbtn" style="${S.media?.[exKey(e.name)] || S.links?.[exKey(e.name)] ? 'color:var(--accent)' : ''}" data-act="exInfo" data-i="${i}" aria-label="Nasıl yapılır">▶</button><button class="iconbtn" data-act="rmEx" data-i="${i}" aria-label="Egzersizi sil">✕</button></div></div>
         ${(() => { const l = lastSets(e.name); return (e.target || l) ? `<div class="muted" style="font-size:12px;margin-top:2px">${e.target ? 'Hedef ' + esc(e.target) : ''}${e.target && l ? ' · ' : ''}${l ? 'Geçen: ' + l.slice(0, 5).map(x => `${x.reps}×${String(x.kg).replace('.', ',')}`).join(' · ') : ''}</div>` : ''; })()}
         <div class="setrow muted" style="font-size:12px;margin-top:10px"><span></span><span style="text-align:center">TEKRAR</span><span style="text-align:center">KG</span><span></span></div>
         ${e.sets.map((s, j) => `
@@ -275,6 +297,43 @@ function dayStats(d) {
   const t = totals(d), ws = S.workouts.filter(w => w.date === d);
   return { t, ws, water: S.water[d] || 0, kg: S.body.find(b => b.date === d)?.kg };
 }
+/* Hedef durumu: kalori hedefin ±%10'unda, protein ve su hedefin ≥%90'ı ise "tuttu". Güncel hedefler kullanılır. */
+let histMonth = today().slice(0, 7);
+function dayStatus(d) {
+  const t = totals(d), g = S.goals, water = S.water[d] || 0, hasMeals = S.meals.some(m => m.date === d);
+  const has = hasMeals || water > 0 || S.workouts.some(w => w.date === d), isToday = d === today();
+  const judge = ok => ok ? 'ok' : (isToday ? 'pend' : 'miss');
+  return {
+    has,
+    kcal: hasMeals ? judge(t.kcal >= g.kcal * 0.9 && t.kcal <= g.kcal * 1.1) : null,
+    prot: hasMeals ? judge(t.p >= g.protein * 0.9) : null,
+    water: has ? judge(water >= g.water * 0.9) : null,
+    train: S.workouts.some(w => w.date === d),
+  };
+}
+const DOT = { ok: 'var(--accent)', miss: 'var(--red)', pend: 'var(--orange)', null: 'var(--line)' };
+const MARK = { ok: '✓', miss: '✗', pend: '…', null: '–' };
+function calendarHtml() {
+  const [y, m] = histMonth.split('-').map(Number), first = new Date(y, m - 1, 1), n = new Date(y, m, 0).getDate();
+  const off = (first.getDay() + 6) % 7, cells = [];
+  for (let i = 0; i < off; i++) cells.push('<div></div>');
+  for (let day = 1; day <= n; day++) {
+    const d = `${y}-${pad(m)}-${pad(day)}`, st = dayStatus(d), fut = d > today();
+    cells.push(`<button class="cell${d === today() ? ' today' : ''}" ${fut ? 'disabled' : `data-act="openDay" data-d="${d}"`}><span>${day}</span>
+      <i class="dots">${fut ? '' : ['kcal', 'prot', 'water'].map(k => `<b style="background:${DOT[st[k]]}"></b>`).join('')}</i></button>`);
+  }
+  const title = first.toLocaleDateString('tr-TR', { month: 'long', year: 'numeric' });
+  return `<div class="row between" style="margin-bottom:10px"><button class="iconbtn" data-act="histNav" data-n="-1" aria-label="Önceki ay">‹</button><b>${title}</b>
+      <button class="iconbtn" data-act="histNav" data-n="1" aria-label="Sonraki ay" ${histMonth >= today().slice(0, 7) ? 'disabled style="opacity:.3"' : ''}>›</button></div>
+    <div class="cal">${['Pt', 'Sa', 'Ça', 'Pe', 'Cu', 'Ct', 'Pz'].map(x => `<small>${x}</small>`).join('')}${cells.join('')}</div>
+    <div class="legend"><span><b class="lg" style="background:var(--accent)"></b>tuttu</span><span><b class="lg" style="background:var(--red)"></b>tutmadı</span><span><b class="lg" style="background:var(--line)"></b>kayıt yok</span></div>
+    <div class="muted" style="font-size:12px;margin-top:6px">Her günde 3 nokta: 🍽️ kalori (±%10) · 💪 protein (≥%90) · 💧 su (≥%90)</div>`;
+}
+function goalSummary(days) {
+  const c = { kcal: 0, prot: 0, water: 0, train: 0, logged: 0 };
+  days.forEach(d => { const st = dayStatus(d); if (st.has) c.logged++; ['kcal', 'prot', 'water'].forEach(k => { if (st[k] === 'ok') c[k]++; }); if (st.train) c.train++; });
+  return c;
+}
 function viewHistory() {
   const set = new Set([...S.meals.map(m => m.date), ...S.workouts.map(w => w.date), ...Object.keys(S.water).filter(k => S.water[k] > 0), ...S.body.map(b => b.date)]);
   const days = [...set].sort().reverse();
@@ -293,10 +352,19 @@ function viewHistory() {
     <section class="card"><h2>Özet</h2><div class="grid2">
       <div><div class="big" style="font-size:26px">${fmt(avg)}<span class="unit">kcal</span></div><div class="muted" style="font-size:13px">Son 7 gün ort. · ${fmt(avgP)} g protein</div></div>
       <div><div class="big" style="font-size:26px">${w30}<span class="unit">gün</span></div><div class="muted" style="font-size:13px">Son 30 günde antrenman</div></div></div></section>
+    ${(() => { const days = [...Array(30)].map((_, i) => addDays(today(), -i)), c = goalSummary(days); return `<section class="card"><h2>Son 30 gün — hedefler</h2>
+      <ul class="list">
+        <li><span>🍽️ Kalori hedefini tutturduğun gün</span><b>${c.kcal}</b></li>
+        <li><span>💪 Protein hedefini tutturduğun gün</span><b>${c.prot}</b></li>
+        <li><span>💧 Su hedefini tutturduğun gün</span><b>${c.water}</b></li>
+        <li><span>🏋️ Antrenman yaptığın gün</span><b>${c.train}</b></li>
+        <li><span class="muted">Kayıt girdiğin gün</span><span class="muted">${c.logged} / 30</span></li></ul></section>`; })()}
+    <section class="card"><h2>Takvim</h2>${calendarHtml()}</section>
     <section class="card"><h2>Günler</h2>
       ${days.length ? `<ul class="list">${days.map(d => { const x = dayStats(d); return `<li data-act="openDay" data-d="${d}" style="cursor:pointer;align-items:flex-start">
         <div style="flex:1;min-width:0"><b>${fmtDate(d)}</b>
-          <div class="sub">${x.t.kcal ? `${fmt(x.t.kcal)} kcal · P ${fmt(x.t.p)} g` : 'Öğün yok'}${x.water ? ` · 💧 ${(x.water / 1000).toFixed(1).replace('.', ',')} L` : ''}${x.kg ? ` · ⚖️ ${String(x.kg).replace('.', ',')} kg` : ''}</div>
+          <div class="sub">${x.t.kcal ? `${fmt(x.t.kcal)} kcal · P ${fmt(x.t.p)} g` : 'Öğün yok'}${x.water ? ` · 💧 ${(x.water / 1000).toFixed(1).replace('.', ',')} L` : ' · 💧 su yok'}${x.kg ? ` · ⚖️ ${String(x.kg).replace('.', ',')} kg` : ''}</div>
+          <div class="sub">${(() => { const st = dayStatus(d); return `<span style="color:${DOT[st.kcal]}">🍽️ ${MARK[st.kcal]}</span>  <span style="color:${DOT[st.prot]}">💪 ${MARK[st.prot]}</span>  <span style="color:${DOT[st.water]}">💧 ${MARK[st.water]}</span>`; })()}</div>
           ${x.ws.length ? `<div class="sub">🏋️ ${x.ws.map(w => esc(w.name)).join(', ')}</div>` : ''}
           <div style="margin-top:6px">${bar(x.t.kcal, S.goals.kcal, x.t.kcal > S.goals.kcal * 1.1 ? 'var(--red)' : 'var(--accent)')}</div></div><span class="muted">›</span></li>`; }).join('')}</ul>` : '<div class="empty">Henüz kayıt yok.</div>'}
     </section>
@@ -435,6 +503,14 @@ const actions = {
     S.draft.exercises.push({ name: n, sets: [{ reps: last?.reps || 0, kg: last?.kg || 0 }] });
     save(); closeSheet(); render();
   },
+  exInfo: el => { exSheet(S.draft.exercises[+el.dataset.i].name); },
+  mediaDel: async el => { if (!confirm('Video silinsin mi?')) return; const n = el.dataset.name; await mediaDel(exKey(n)); delete S.media[exKey(n)]; save(); exSheet(n); render(); },
+  linkOk: el => {
+    const n = el.dataset.name, v = $('#mLink').value.trim(), k = exKey(n);
+    if (v && !/^https?:\/\//i.test(v)) { toast('Bağlantı http ile başlamalı'); return; }
+    S.links ||= {}; if (v) S.links[k] = v; else delete S.links[k];
+    save(); exSheet(n); render();
+  },
   togSet: el => { const st = S.draft.exercises[+el.dataset.i].sets[+el.dataset.j]; st.done = !st.done; save(); render(); },
   rmEx: el => { S.draft.exercises.splice(+el.dataset.i, 1); save(); render(); },
   addSet: el => { const e = S.draft.exercises[+el.dataset.i]; const l = e.sets.at(-1) || { reps: 0, kg: 0 }; e.sets.push({ reps: l.reps, kg: l.kg }); save(); render(); },
@@ -560,6 +636,7 @@ const actions = {
     a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000);
     S.lastBackup = Date.now(); save(); render();
   },
+  histNav: el => { const [y, m] = histMonth.split('-').map(Number), d = new Date(y, m - 1 + +el.dataset.n, 1); const k = `${d.getFullYear()}-${pad(d.getMonth() + 1)}`; if (k <= today().slice(0, 7)) { histMonth = k; render(); } },
   openDay: el => {
     const d = el.dataset.d, x = dayStats(d), ms = mealsOn(d);
     openSheet(`<h3>${fmtDate(d)}</h3>
@@ -592,7 +669,14 @@ document.addEventListener('input', e => {
   else if (t.dataset.f && S.draft) { const st = S.draft.exercises[+t.dataset.i].sets[+t.dataset.j]; st[t.dataset.f] = num(t.value); st.done = true; t.closest('.setrow')?.querySelector('.n')?.classList.add('on'); save(); }
 });
 
-document.addEventListener('change', e => {
+document.addEventListener('change', async e => {
+  if (e.target.id === 'mFile') {
+    const f = e.target.files[0], n = e.target.dataset.name; if (!f) return;
+    if (!/^(video|image)\//.test(f.type)) { toast('Video ya da GIF seç'); return; }
+    if (f.size > 80 * 1024 * 1024) { toast('Dosya 80 MB’tan büyük'); return; }
+    try { await mediaPut(exKey(n), f); S.media ||= {}; S.media[exKey(n)] = 1; save(); toast('Video eklendi'); render(); } catch { toast('Video kaydedilemedi'); }
+    exSheet(n); return;
+  }
   if (e.target.dataset.ntfy === 'on') { ntfyState().on = e.target.checked; save(); syncNtfy(); return; }
   const rm = e.target.dataset.rem;
   if (rm) {
