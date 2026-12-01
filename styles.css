@@ -96,3 +96,5 @@ details summary { cursor: pointer; color: var(--muted); padding: 14px 0 0; font-
 #mAddAll { position: sticky; bottom: 0; box-shadow: 0 -12px 16px var(--card); }
 input[type=checkbox] { width: 22px; min-height: 22px; height: 22px; padding: 0; accent-color: var(--accent); flex: none; }
 input[type=time] { text-align: center; }
+.setrow .n { width: 28px; height: 28px; border-radius: 50%; background: var(--card2); border: 1px solid var(--line); color: var(--muted); font-weight: 600; padding: 0; }
+.setrow .n.on { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }

@@ -2,11 +2,32 @@
 /* FitTrack – antrenman, beslenme, vücut takibi. Veriler yalnızca bu cihazda (localStorage). */
 
 const KEY = 'fittrack.v1';
-const DEFAULTS = { workouts: [], meals: [], water: {}, body: [], goals: { kcal: 2200, protein: 140, water: 2500 }, profile: null, reminders: null, fired: null, ntfy: null, draft: null };
-const EXERCISES = ['Bench Press', 'Incline Dumbbell Press', 'Squat', 'Deadlift', 'Overhead Press', 'Barbell Row', 'Pull-up', 'Lat Pulldown',
+const DEFAULTS = { workouts: [], meals: [], water: {}, body: [], goals: { kcal: 2200, protein: 140, water: 2500 }, profile: null, program: null, reminders: null, fired: null, ntfy: null, draft: null };
+const EXERCISES = ['Chest Press', 'Peck Fly Machine', 'Cable Lateral Raise', 'Dumbbell Front Raise', 'Shoulder Press Machine', 'Overhead Triceps Extension', 'Incline Biceps Curl', 'Seated Cable Row', 'Face Pull', 'Hammer Curl', 'Leg Extension', 'Seated Leg Curl', 'Hack Squat Machine', 'Hip Thrust Machine', 'Hip Abduction Machine', 'Standing Calf Raise Machine', 'Seated Calf Raise', 'Bench Press', 'Incline Dumbbell Press', 'Squat', 'Deadlift', 'Overhead Press', 'Barbell Row', 'Pull-up', 'Lat Pulldown',
   'Biceps Curl', 'Triceps Pushdown', 'Leg Press', 'Romanian Deadlift', 'Lunge', 'Lateral Raise', 'Plank', 'Hip Thrust', 'Dips', 'Push-up'];
 const TEMPLATES = { Push: ['Bench Press', 'Overhead Press', 'Triceps Pushdown'], Pull: ['Deadlift', 'Pull-up', 'Barbell Row', 'Biceps Curl'],
   Bacak: ['Squat', 'Leg Press', 'Romanian Deadlift'], 'Full Body': ['Squat', 'Bench Press', 'Barbell Row'] };
+
+const DAYS = ['Pazar', 'Pazartesi', 'Salı', 'Çarşamba', 'Perşembe', 'Cuma', 'Cumartesi'];
+/* Haftalık program: anahtar = getDay() (0 Pazar). Satır biçimi: "Hareket - 4x8-10" (hedef isteğe bağlı) */
+const DEFAULT_PROGRAM = {
+  1: { name: 'İtiş (Push)', ex: ['Chest Press - 4x8-10', 'Incline Dumbbell Press - 3x8-10', 'Peck Fly Machine - 3x12-15', 'Cable Lateral Raise - 4x12-15', 'Dumbbell Front Raise - 3x12', 'Shoulder Press Machine - 3x8-10', 'Triceps Pushdown - 3x10-12', 'Overhead Triceps Extension - 3x10-12'] },
+  2: { name: 'Çekiş (Pull)', ex: ['Lat Pulldown - 4x8-10', 'Seated Cable Row - 4x8-10', 'Incline Biceps Curl - 3x10-12', 'Face Pull - 3x15', 'Hammer Curl - 3x10-12'] },
+  3: { name: 'Dinlenme', ex: [] },
+  4: { name: 'Bacak · Kalça · Kalf (makine)', ex: ['Leg Press - 4x10-12', 'Hack Squat Machine - 3x8-10', 'Leg Extension - 3x12-15', 'Seated Leg Curl - 3x10-12', 'Hip Thrust Machine - 3x10-12', 'Hip Abduction Machine - 3x15', 'Standing Calf Raise Machine - 4x12-15', 'Seated Calf Raise - 3x15-20'] },
+  5: { name: 'Üst vücut', ex: ['Incline Dumbbell Press - 3x8-10', 'Lat Pulldown - 3x8-10', 'Shoulder Press Machine - 3x10', 'Seated Cable Row - 3x10', 'Cable Lateral Raise - 3x12-15', 'Peck Fly Machine - 2x12-15', 'Triceps Pushdown - 3x12', 'Hammer Curl - 3x12', 'Face Pull - 3x15'] },
+  6: { name: 'Dinlenme', ex: [] },
+  0: { name: 'Dinlenme', ex: [] },
+};
+const program = () => S.program || DEFAULT_PROGRAM;
+function parseEx(line) {
+  const m = line.trim().match(/^(.*?)\s*(?:[-–—:]\s*(\d+)\s*[x×]\s*(\d+)(?:\s*-\s*(\d+))?)?\s*$/i);
+  return { name: m[1].trim(), sets: m[2] ? +m[2] : 0, lo: m[3] ? +m[3] : 0, hi: m[4] ? +m[4] : (m[3] ? +m[3] : 0) };
+}
+function lastSets(name) {
+  const w = [...S.workouts].sort((a, b) => b.date.localeCompare(a.date) || b.id.localeCompare(a.id)).find(x => x.exercises.some(e => e.name.toLowerCase() === name.toLowerCase()));
+  return w ? w.exercises.find(e => e.name.toLowerCase() === name.toLowerCase()).sets : null;
+}
 
 const $ = (s, r = document) => r.querySelector(s);
 const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -103,7 +124,9 @@ function viewHome() {
       ${S.draft ? `<p class="muted" style="margin-top:0">Devam eden bir antrenmanın var: <b style="color:var(--text)">${esc(S.draft.name)}</b></p>
           <button class="btn primary block" data-go="workout">Devam et</button>`
       : todays.length ? `<ul class="list">${todays.map(w => `<li><div><b>${esc(w.name)}</b><div class="sub">${w.exercises.length} egzersiz · ${setCount(w)} set · ${fmt(volume(w))} kg hacim</div></div></li>`).join('')}</ul>`
-      : `<p class="muted" style="margin-top:0">Bugün henüz antrenman yok.</p><button class="btn primary block" data-go="workout">Antrenmana başla</button>`}
+      : (() => { const d = new Date().getDay(), pl = program()[d];
+          return pl.ex.length ? `<p style="margin-top:0">Bugün: <b>${esc(pl.name)}</b> <span class="muted">· ${pl.ex.length} hareket</span></p><button class="btn primary block" data-act="start" data-day="${d}">Antrenmana başla</button>`
+            : `<p class="muted" style="margin-top:0">Bugün dinlenme günü 😴</p><button class="btn block" data-go="workout">Yine de antrenman gir</button>`; })()}
     </section>`;
 }
 
@@ -114,7 +137,12 @@ function viewWorkout() {
     <section class="card">
       <h2>Yeni antrenman</h2>
       <button class="btn primary block" data-act="start" data-name="Antrenman">Boş antrenman başlat</button>
-      <div class="chips">${Object.keys(TEMPLATES).map(n => `<button class="chip" data-act="start" data-name="${esc(n)}">${esc(n)}</button>`).join('')}</div>
+    </section>
+    <section class="card">
+      <h2>Haftalık program</h2>
+      <ul class="list">${[1, 2, 3, 4, 5, 6, 0].map(d => { const pl = program()[d], isT = new Date().getDay() === d; return `<li>
+        <div style="min-width:0"><b>${DAYS[d]}</b>${isT ? ' <span style="color:var(--accent);font-size:12px">· bugün</span>' : ''}<div class="sub">${esc(pl.name)}${pl.ex.length ? ` · ${pl.ex.length} hareket` : ''}</div></div>
+        <div class="row">${pl.ex.length ? `<button class="btn sm primary" data-act="start" data-day="${d}">Başla</button>` : ''}<button class="iconbtn" data-act="editDay" data-day="${d}" aria-label="Düzenle">✎</button></div></li>`; }).join('')}</ul>
     </section>
     <section class="card">
       <h2>Geçmiş</h2>
@@ -136,10 +164,11 @@ function viewDraft() {
     ${d.exercises.map((e, i) => `
       <section class="card">
         <div class="exhead"><b>${esc(e.name)}</b><button class="iconbtn" data-act="rmEx" data-i="${i}" aria-label="Egzersizi sil">✕</button></div>
+        ${(() => { const l = lastSets(e.name); return (e.target || l) ? `<div class="muted" style="font-size:12px;margin-top:2px">${e.target ? 'Hedef ' + esc(e.target) : ''}${e.target && l ? ' · ' : ''}${l ? 'Geçen: ' + l.slice(0, 5).map(x => `${x.reps}×${String(x.kg).replace('.', ',')}`).join(' · ') : ''}</div>` : ''; })()}
         <div class="setrow muted" style="font-size:12px;margin-top:10px"><span></span><span style="text-align:center">TEKRAR</span><span style="text-align:center">KG</span><span></span></div>
         ${e.sets.map((s, j) => `
           <div class="setrow">
-            <span class="n">${j + 1}</span>
+            <button class="n${s.done ? ' on' : ''}" data-act="togSet" data-i="${i}" data-j="${j}" aria-label="Seti yapıldı işaretle">${j + 1}</button>
             <input inputmode="numeric" data-f="reps" data-i="${i}" data-j="${j}" value="${s.reps || ''}" placeholder="0">
             <input inputmode="decimal" data-f="kg" data-i="${i}" data-j="${j}" value="${s.kg || ''}" placeholder="0">
             <button class="iconbtn" data-act="rmSet" data-i="${i}" data-j="${j}" aria-label="Seti sil">−</button>
@@ -371,10 +400,32 @@ function profileCalc() {
 const actions = {
   water: el => { const d = today(); S.water[d] = Math.max(0, (S.water[d] || 0) + num(el.dataset.ml)); save(); render(); },
   start: el => {
-    const name = el.dataset.name;
-    S.draft = { name, date: today(), exercises: (TEMPLATES[name] || []).map(n => ({ name: n, sets: [{ reps: 0, kg: 0 }] })) };
-    save(); render();
+    if (S.draft && !confirm('Devam eden bir antrenman var. Üzerine yeni bir tane başlansın mı?')) { go('workout'); return; }
+    if (el.dataset.day === undefined) { S.draft = { name: el.dataset.name || 'Antrenman', date: today(), exercises: [] }; save(); go('workout'); return; }
+    const pl = program()[+el.dataset.day];
+    S.draft = { name: pl.name, date: today(), exercises: pl.ex.map(parseEx).filter(e => e.name).map(e => {
+      const last = lastSets(e.name), n = e.sets || last?.length || 3;
+      return { name: e.name, target: e.sets ? `${e.sets}×${e.lo}${e.hi !== e.lo ? '-' + e.hi : ''}` : '',
+        sets: Array.from({ length: n }, (_, i) => ({ reps: last?.[i]?.reps ?? last?.at(-1)?.reps ?? e.lo ?? 0, kg: last?.[i]?.kg ?? last?.at(-1)?.kg ?? 0 })) };
+    }) };
+    save(); go('workout');
   },
+  editDay: el => {
+    const d = +el.dataset.day, pl = program()[d];
+    openSheet(`<h3>${DAYS[d]}</h3>
+      <label>Gün adı</label><input id="eName" value="${esc(pl.name)}" maxlength="40">
+      <label>Hareketler (her satıra bir tane)</label>
+      <textarea id="eList" style="min-height:220px" autocapitalize="sentences" spellcheck="false">${esc(pl.ex.join('\n'))}</textarea>
+      <div class="muted" style="font-size:12px;margin-top:6px">İstersen hedef yaz: <b>Chest Press - 4x8-10</b> (set × tekrar). Boş bırakırsan gün “dinlenme” olur.</div>
+      <button class="btn primary block" style="margin-top:16px" data-act="editDayOk" data-day="${d}">Kaydet</button>
+      <button class="btn block" style="margin-top:10px" data-act="editDayReset" data-day="${d}">Bu günü varsayılana döndür</button>`);
+  },
+  editDayOk: el => {
+    const d = +el.dataset.day, ex = $('#eList').value.split('\n').map(x => x.trim()).filter(Boolean);
+    S.program = { ...structuredClone(program()), [d]: { name: $('#eName').value.trim() || (ex.length ? 'Antrenman' : 'Dinlenme'), ex } };
+    save(); closeSheet(); render(); toast('Program kaydedildi');
+  },
+  editDayReset: el => { const d = +el.dataset.day; S.program = { ...structuredClone(program()), [d]: structuredClone(DEFAULT_PROGRAM[d]) }; save(); closeSheet(); render(); },
   addEx: exerciseSheet,
   exPick: el => { $('#exName').value = el.dataset.n; actions.exOk(); },
   exOk: () => {
@@ -384,14 +435,15 @@ const actions = {
     S.draft.exercises.push({ name: n, sets: [{ reps: last?.reps || 0, kg: last?.kg || 0 }] });
     save(); closeSheet(); render();
   },
+  togSet: el => { const st = S.draft.exercises[+el.dataset.i].sets[+el.dataset.j]; st.done = !st.done; save(); render(); },
   rmEx: el => { S.draft.exercises.splice(+el.dataset.i, 1); save(); render(); },
   addSet: el => { const e = S.draft.exercises[+el.dataset.i]; const l = e.sets.at(-1) || { reps: 0, kg: 0 }; e.sets.push({ reps: l.reps, kg: l.kg }); save(); render(); },
   rmSet: el => { const e = S.draft.exercises[+el.dataset.i]; e.sets.splice(+el.dataset.j, 1); if (!e.sets.length) e.sets.push({ reps: 0, kg: 0 }); save(); render(); },
   cancelW: () => { if (confirm('Antrenman silinsin mi?')) { S.draft = null; save(); render(); } },
   finishW: () => {
     const d = S.draft;
-    d.exercises = d.exercises.map(e => ({ ...e, sets: e.sets.filter(s => s.reps > 0) })).filter(e => e.sets.length);
-    if (!d.exercises.length) { toast('En az bir set gir'); return; }
+    d.exercises = d.exercises.map(e => ({ name: e.name, sets: e.sets.filter(s => s.done && s.reps > 0).map(s => ({ reps: s.reps, kg: s.kg })) })).filter(e => e.sets.length);
+    if (!d.exercises.length) { toast('En az bir seti işaretle ya da değer gir'); return; }
     S.workouts.push({ id: uid(), date: d.date, name: d.name.trim() || 'Antrenman', exercises: d.exercises });
     S.draft = null; save(); toast('Antrenman kaydedildi 💪'); render();
   },
@@ -537,7 +589,7 @@ document.addEventListener('input', e => {
   else if (t.closest('#sheetBody') && /^p(Sex|Age|H|W|Act|Goal|Bmr|Fat|Mus)$/.test(t.id)) profileCalc();
   else if (t.id === 'dName' && S.draft) { S.draft.name = t.value; save(); }
   else if (t.id === 'dDate' && S.draft) { S.draft.date = t.value || today(); save(); }
-  else if (t.dataset.f && S.draft) { S.draft.exercises[+t.dataset.i].sets[+t.dataset.j][t.dataset.f] = num(t.value); save(); }
+  else if (t.dataset.f && S.draft) { const st = S.draft.exercises[+t.dataset.i].sets[+t.dataset.j]; st[t.dataset.f] = num(t.value); st.done = true; t.closest('.setrow')?.querySelector('.n')?.classList.add('on'); save(); }
 });
 
 document.addEventListener('change', e => {
