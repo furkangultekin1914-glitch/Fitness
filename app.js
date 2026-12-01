@@ -48,7 +48,8 @@ let S = load();
 /* Kalıcılık: localStorage + IndexedDB yedeği. Depolama çalışmıyorsa (özel gezinme, gömülü önizleme vb.) uyarı gösterilir. */
 function probeStorage() { try { localStorage.setItem('fittrack.probe', '1'); localStorage.removeItem('fittrack.probe'); return true; } catch { return false; } }
 let storageOk = probeStorage();
-const idbOpen = () => new Promise((res, rej) => { const r = indexedDB.open('fittrack', 2); r.onupgradeneeded = () => { const db = r.result; if (!db.objectStoreNames.contains('kv')) db.createObjectStore('kv'); if (!db.objectStoreNames.contains('media')) db.createObjectStore('media'); }; r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); });
+let idbConn = null;
+const idbOpen = () => (idbConn ||= new Promise((res, rej) => { const r = indexedDB.open('fittrack', 2); r.onupgradeneeded = () => { const db = r.result; if (!db.objectStoreNames.contains('kv')) db.createObjectStore('kv'); if (!db.objectStoreNames.contains('media')) db.createObjectStore('media'); }; r.onsuccess = () => { r.result.onclose = () => { idbConn = null; }; res(r.result); }; r.onerror = () => { idbConn = null; rej(r.error); }; }));
 async function idbSet(v) { try { const db = await idbOpen(); db.transaction('kv', 'readwrite').objectStore('kv').put(JSON.stringify(v), 'state'); } catch {} }
 async function idbGet() { try { const db = await idbOpen(); return await new Promise(res => { const q = db.transaction('kv').objectStore('kv').get('state'); q.onsuccess = () => res(q.result || null); q.onerror = () => res(null); }); } catch { return null; } }
 function save() {
@@ -690,5 +691,5 @@ document.addEventListener('change', async e => {
 
 render(); restoreFromIdb();
 checkReminders(); syncNtfy(); setInterval(checkReminders, 30000); setInterval(syncNtfy, 600000);
-document.addEventListener('visibilitychange', () => { if (!document.hidden) { checkReminders(); syncNtfy(); if (tab === 'home' && $('#sheet').hidden) render(); } });
+document.addEventListener('visibilitychange', () => { if (document.hidden) idbSet(S); if (!document.hidden) { checkReminders(); syncNtfy(); if (tab === 'home' && $('#sheet').hidden) render(); } });
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
