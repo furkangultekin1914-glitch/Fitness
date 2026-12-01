@@ -56,6 +56,7 @@ function save() {
   S.savedAt = Date.now();
   try { localStorage.setItem(KEY, JSON.stringify(S)); } catch { if (storageOk) { storageOk = false; render(); } }
   idbSet(S);
+  if (typeof cloudDirty === 'function') cloudDirty();
 }
 /* Hareket bilgisi: çalışan kaslar + form ipuçları */
 const exKey = n => n.trim().toLowerCase();
@@ -276,6 +277,7 @@ function viewProgress() {
       <h2>Ayarlar</h2>
       <button class="btn primary block" style="margin-bottom:12px" data-act="profile">Kalori hedefimi hesapla</button>
       <div class="grid2"><button class="btn" data-act="goals">Hedefleri elle düzenle</button><button class="btn" data-act="export">Verileri indir</button></div>
+      <button class="btn primary block" style="margin-top:12px" data-act="cloud">☁️ Bulut hesabı (verileri eşitle)</button>
       <button class="btn block" style="margin-top:12px" data-act="custom">⭐ Kendi yemeklerim</button>
       <button class="btn block" style="margin-top:12px" data-act="reminders">🔔 Hatırlatıcılar</button>
       <button class="btn block" style="margin-top:12px" data-act="apikey">Claude anahtarı (online tahmin)</button>
@@ -287,6 +289,7 @@ function viewProgress() {
 function banner() {
   if (!storageOk) return `<section class="card" style="border-color:var(--red)"><h2 style="color:var(--red)">Veriler kaydedilemiyor</h2><p style="margin:0;font-size:14px">Bu pencerede tarayıcı depolaması kapalı; girdiklerin kapatınca kaybolur. Uygulamayı Safari’de kendi adresinden aç (özel gezinme kapalı olsun), sonra Ana Ekrana ekle.</p></section>`;
   const n = S.meals.length + S.workouts.length;
+  if (tab === 'home' && !(typeof getSess === 'function' && getSess())) return `<section class="card" style="border-color:var(--accent)"><h2>☁️ Verilerini her yerde kullan</h2><p style="margin:0 0 10px;font-size:14px">Giriş yaparsan veriler her cihazda ve her linkte aynı olur; Safari ile ana ekran uygulaması artık ayrı kalmaz.</p><button class="btn sm primary" data-act="cloud">Bulut hesabı</button></section>`;
   if (tab === 'home' && n >= 5 && Date.now() - (S.lastBackup || 0) > 7 * 864e5) {
     const g = S.lastBackup ? Math.floor((Date.now() - S.lastBackup) / 864e5) + ' gün önce' : 'hiç yok';
     return `<section class="card"><h2>Yedek</h2><p style="margin:0 0 10px;font-size:14px">Son yedeğin: ${g}. Telefon değişse ya da Safari verisi silinse bile kaybetmemek için yedekle (Dosyalar/iCloud’a kaydedebilirsin).</p><button class="btn sm primary" data-act="export">Yedekle</button></section>`;
@@ -618,6 +621,17 @@ const actions = {
     t.value = (t.value.trim() ? t.value.trim() + ', ' : '') + '1 ' + key; previewFood();
   },
   custom: () => customSheet(),
+  cloud: () => openSheet(cloudSheetHtml()),
+  cloudCfgSave: () => {
+    const url = $('#cUrl').value.trim(), key = $('#cKey').value.trim();
+    if (!/^https:\/\/.+/i.test(url) || key.length < 20) { toast('Adres https ile başlamalı, anahtar eksik'); return; }
+    lsSet(CLOUD_CFG_KEY, JSON.stringify({ url, anonKey: key })); openSheet(cloudSheetHtml());
+  },
+  cloudCfgReset: () => { lsSet(CLOUD_CFG_KEY, null); openSheet(cloudSheetHtml()); },
+  cloudLogin: async () => { try { await cloudAuth('login', $('#cId').value, $('#cPw').value); closeSheet(); render(); toast('Giriş yapıldı'); cloudSync({ force: true }); } catch (e) { $('#cErr').textContent = e.message; } },
+  cloudSignup: async () => { try { await cloudAuth('signup', $('#cId').value, $('#cPw').value); closeSheet(); render(); toast('Hesap oluşturuldu'); cloudSync({ force: true }); } catch (e) { $('#cErr').textContent = e.message; } },
+  cloudNow: () => { cloudSync({ force: true }); },
+  cloudLogout: () => { if (!confirm('Çıkış yapılsın mı? Bu cihazdaki veriler silinmez.')) return; lsSet(SESS_KEY, null); lsSet(BASE_KEY, null); closeSheet(); render(); },
   customEdit: el => {
     const c = S.custom.find(x => x.id === el.dataset.id) || { name: '', keys: '', grams: '', kcal: '', p: '', c: '', f: '', note: '' };
     openSheet(`<h3>${c.id ? 'Yemeği düzenle' : 'Yeni yemek'}</h3><div class="muted" style="font-size:13px">Ürünün kutusundaki <b>porsiyon başına</b> değerleri gir.</div>
@@ -737,7 +751,9 @@ document.addEventListener('change', async e => {
   }).catch(() => toast('Geçersiz yedek dosyası'));
 });
 
-render(); restoreFromIdb();
+render(); restoreFromIdb(); cloudSync();
+setInterval(() => { if (!document.hidden) cloudSync(); }, 90000);
+addEventListener('online', () => cloudSync());
 checkReminders(); syncNtfy(); setInterval(checkReminders, 30000); setInterval(syncNtfy, 600000);
-document.addEventListener('visibilitychange', () => { if (document.hidden) idbSet(S); if (!document.hidden) { checkReminders(); syncNtfy(); if (tab === 'home' && $('#sheet').hidden) render(); } });
+document.addEventListener('visibilitychange', () => { if (!document.hidden) cloudSync(); if (document.hidden) idbSet(S); if (!document.hidden) { checkReminders(); syncNtfy(); if (tab === 'home' && $('#sheet').hidden) render(); } });
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});

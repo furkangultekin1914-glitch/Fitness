@@ -1,5 +1,5 @@
-const CACHE = 'fittrack-v14';
-const ASSETS = ['./', './index.html', './styles.css', './foods.js', './online.js', './exinfo.js', './ntfy.js', './coach.js', './app.js', './manifest.webmanifest', './icon.svg'];
+const CACHE = 'fittrack-v15';
+const ASSETS = ['./', './index.html', './styles.css', './foods.js', './online.js', './config.js', './cloud.js', './exinfo.js', './ntfy.js', './coach.js', './app.js', './manifest.webmanifest', './icon.svg'];
 
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(CACHE).then(c => c.addAll(ASSETS)).then(() => self.skipWaiting()));
