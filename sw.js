@@ -1,4 +1,4 @@
-const CACHE = 'fittrack-v5';
+const CACHE = 'fittrack-v6';
 const ASSETS = ['./', './index.html', './styles.css', './foods.js', './online.js', './ntfy.js', './coach.js', './app.js', './manifest.webmanifest', './icon.svg'];
 
 self.addEventListener('install', e => {

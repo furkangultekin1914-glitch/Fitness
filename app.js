@@ -24,7 +24,23 @@ function load() {
   catch { return structuredClone(DEFAULTS); }
 }
 let S = load();
-function save() { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch { toast('Kaydedilemedi (depolama dolu?)'); } }
+/* Kalıcılık: localStorage + IndexedDB yedeği. Depolama çalışmıyorsa (özel gezinme, gömülü önizleme vb.) uyarı gösterilir. */
+function probeStorage() { try { localStorage.setItem('fittrack.probe', '1'); localStorage.removeItem('fittrack.probe'); return true; } catch { return false; } }
+let storageOk = probeStorage();
+const idbOpen = () => new Promise((res, rej) => { const r = indexedDB.open('fittrack', 1); r.onupgradeneeded = () => r.result.createObjectStore('kv'); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); });
+async function idbSet(v) { try { const db = await idbOpen(); db.transaction('kv', 'readwrite').objectStore('kv').put(JSON.stringify(v), 'state'); } catch {} }
+async function idbGet() { try { const db = await idbOpen(); return await new Promise(res => { const q = db.transaction('kv').objectStore('kv').get('state'); q.onsuccess = () => res(q.result || null); q.onerror = () => res(null); }); } catch { return null; } }
+function save() {
+  S.savedAt = Date.now();
+  try { localStorage.setItem(KEY, JSON.stringify(S)); } catch { if (storageOk) { storageOk = false; render(); } }
+  idbSet(S);
+}
+async function restoreFromIdb() {
+  const raw = await idbGet(); if (!raw) return;
+  let d; try { d = JSON.parse(raw); } catch { return; }
+  if ((d.savedAt || 0) > (S.savedAt || 0)) { S = { ...structuredClone(DEFAULTS), ...d }; try { localStorage.setItem(KEY, JSON.stringify(S)); } catch {} render(); toast('Veriler geri yüklendi'); }
+}
+try { navigator.storage?.persist?.(); } catch {}
 
 let tab = 'home';
 let foodDate = today();
@@ -114,6 +130,8 @@ function viewDraft() {
     <section class="card">
       <label style="margin-top:0">Antrenman adı</label>
       <input id="dName" value="${esc(d.name)}" maxlength="40">
+      <label>Tarih</label>
+      <input id="dDate" type="date" value="${d.date}" max="${today()}">
     </section>
     ${d.exercises.map((e, i) => `
       <section class="card">
@@ -210,15 +228,60 @@ function viewProgress() {
       <button class="btn block" style="margin-top:12px" data-act="reminders">🔔 Hatırlatıcılar</button>
       <button class="btn block" style="margin-top:12px" data-act="apikey">Claude anahtarı (online tahmin)</button>
       <label class="btn block" style="margin-top:12px;color:var(--text);font-size:16px">Yedekten yükle<input id="importFile" type="file" accept="application/json" hidden></label>
+      <div class="muted" style="font-size:12px;margin-top:12px">Kayıtlı: ${S.meals.length} öğün · ${S.workouts.length} antrenman · ${S.body.length} kilo ölçümü${S.lastBackup ? ` · son yedek ${fmtDate(iso(new Date(S.lastBackup)))}` : ''}<br>Depolama: ${storageOk ? (navigator.storage?.persist ? 'kalıcı depolama istendi' : 'tarayıcı depolaması') : 'ÇALIŞMIYOR'}</div>
+    </section>`;
+}
+
+function banner() {
+  if (!storageOk) return `<section class="card" style="border-color:var(--red)"><h2 style="color:var(--red)">Veriler kaydedilemiyor</h2><p style="margin:0;font-size:14px">Bu pencerede tarayıcı depolaması kapalı; girdiklerin kapatınca kaybolur. Uygulamayı Safari’de kendi adresinden aç (özel gezinme kapalı olsun), sonra Ana Ekrana ekle.</p></section>`;
+  const n = S.meals.length + S.workouts.length;
+  if (tab === 'home' && n >= 5 && Date.now() - (S.lastBackup || 0) > 7 * 864e5) {
+    const g = S.lastBackup ? Math.floor((Date.now() - S.lastBackup) / 864e5) + ' gün önce' : 'hiç yok';
+    return `<section class="card"><h2>Yedek</h2><p style="margin:0 0 10px;font-size:14px">Son yedeğin: ${g}. Telefon değişse ya da Safari verisi silinse bile kaybetmemek için yedekle (Dosyalar/iCloud’a kaydedebilirsin).</p><button class="btn sm primary" data-act="export">Yedekle</button></section>`;
+  }
+  return '';
+}
+
+function dayStats(d) {
+  const t = totals(d), ws = S.workouts.filter(w => w.date === d);
+  return { t, ws, water: S.water[d] || 0, kg: S.body.find(b => b.date === d)?.kg };
+}
+function viewHistory() {
+  const set = new Set([...S.meals.map(m => m.date), ...S.workouts.map(w => w.date), ...Object.keys(S.water).filter(k => S.water[k] > 0), ...S.body.map(b => b.date)]);
+  const days = [...set].sort().reverse();
+  const last7 = [...Array(7)].map((_, i) => addDays(today(), -i)).filter(d => set.has(d));
+  const avg = last7.length ? last7.reduce((a, d) => a + totals(d).kcal, 0) / last7.length : 0;
+  const avgP = last7.length ? last7.reduce((a, d) => a + totals(d).p, 0) / last7.length : 0;
+  const w30 = new Set(S.workouts.filter(w => w.date >= addDays(today(), -29)).map(w => w.date)).size;
+  const rec = {};
+  S.workouts.forEach(w => w.exercises.forEach(e => e.sets.forEach(st => {
+    const r = rec[e.name] ||= { n: e.name, kg: 0, reps: 0, last: '' };
+    if (st.kg > r.kg || (st.kg === r.kg && st.reps > r.reps)) { r.kg = st.kg; r.reps = st.reps; }
+    if (w.date > r.last) r.last = w.date;
+  })));
+  const recs = Object.values(rec).sort((a, b) => b.last.localeCompare(a.last)).slice(0, 10);
+  return `
+    <section class="card"><h2>Özet</h2><div class="grid2">
+      <div><div class="big" style="font-size:26px">${fmt(avg)}<span class="unit">kcal</span></div><div class="muted" style="font-size:13px">Son 7 gün ort. · ${fmt(avgP)} g protein</div></div>
+      <div><div class="big" style="font-size:26px">${w30}<span class="unit">gün</span></div><div class="muted" style="font-size:13px">Son 30 günde antrenman</div></div></div></section>
+    <section class="card"><h2>Günler</h2>
+      ${days.length ? `<ul class="list">${days.map(d => { const x = dayStats(d); return `<li data-act="openDay" data-d="${d}" style="cursor:pointer;align-items:flex-start">
+        <div style="flex:1;min-width:0"><b>${fmtDate(d)}</b>
+          <div class="sub">${x.t.kcal ? `${fmt(x.t.kcal)} kcal · P ${fmt(x.t.p)} g` : 'Öğün yok'}${x.water ? ` · 💧 ${(x.water / 1000).toFixed(1).replace('.', ',')} L` : ''}${x.kg ? ` · ⚖️ ${String(x.kg).replace('.', ',')} kg` : ''}</div>
+          ${x.ws.length ? `<div class="sub">🏋️ ${x.ws.map(w => esc(w.name)).join(', ')}</div>` : ''}
+          <div style="margin-top:6px">${bar(x.t.kcal, S.goals.kcal, x.t.kcal > S.goals.kcal * 1.1 ? 'var(--red)' : 'var(--accent)')}</div></div><span class="muted">›</span></li>`; }).join('')}</ul>` : '<div class="empty">Henüz kayıt yok.</div>'}
+    </section>
+    <section class="card"><h2>Egzersiz rekorları</h2>
+      ${recs.length ? `<ul class="list">${recs.map(r => `<li><div><b>${esc(r.n)}</b><div class="sub">En iyi set: ${r.reps}×${String(r.kg).replace('.', ',')} kg · son: ${fmtDate(r.last)}</div></div></li>`).join('')}</ul>` : '<div class="empty">Henüz antrenman yok.</div>'}
     </section>`;
 }
 
 /* ---------- Render ---------- */
-const TITLES = { home: 'Bugün', workout: 'Antrenman', food: 'Beslenme', progress: 'İlerleme' };
+const TITLES = { home: 'Bugün', workout: 'Antrenman', food: 'Beslenme', history: 'Geçmiş', progress: 'İlerleme' };
 function render() {
   $('#title').textContent = TITLES[tab];
   $('#dateLabel').textContent = tab === 'home' ? fmtDate(today()) : '';
-  $('#view').innerHTML = { home: viewHome, workout: viewWorkout, food: viewFood, progress: viewProgress }[tab]();
+  $('#view').innerHTML = banner() + { home: viewHome, workout: viewWorkout, food: viewFood, history: viewHistory, progress: viewProgress }[tab]();
   document.querySelectorAll('.tabbar button').forEach(b => b.classList.toggle('active', b.dataset.tab === tab));
 }
 function go(t) { tab = t; render(); window.scrollTo(0, 0); }
@@ -434,11 +497,32 @@ const actions = {
       <button class="btn primary block" style="margin-top:18px" data-act="goalsOk">Kaydet</button>`);
   },
   goalsOk: () => { S.goals = { kcal: num($('#gK').value) || 2200, protein: num($('#gP').value) || 140, water: num($('#gW').value) || 2500 }; save(); closeSheet(); render(); },
-  export: () => {
+  export: async () => {
+    const text = JSON.stringify(S, null, 2), name = `fittrack-${today()}.json`;
+    try {
+      const f = new File([text], name, { type: 'application/json' });
+      if (navigator.canShare?.({ files: [f] })) { await navigator.share({ files: [f], title: 'FitTrack yedek' }); S.lastBackup = Date.now(); save(); render(); return; }
+    } catch (e) { if (e?.name === 'AbortError') return; }
     const a = document.createElement('a');
-    a.href = URL.createObjectURL(new Blob([JSON.stringify(S, null, 2)], { type: 'application/json' }));
-    a.download = `fittrack-${today()}.json`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+    a.href = URL.createObjectURL(new Blob([text], { type: 'application/json' }));
+    a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+    S.lastBackup = Date.now(); save(); render();
   },
+  openDay: el => {
+    const d = el.dataset.d, x = dayStats(d), ms = mealsOn(d);
+    openSheet(`<h3>${fmtDate(d)}</h3>
+      <div class="muted">${fmt(x.t.kcal)} kcal · P ${fmt(x.t.p)} · K ${fmt(x.t.c)} · Y ${fmt(x.t.f)}</div>
+      <h2 style="margin:16px 0 4px;font-size:13px;text-transform:uppercase;letter-spacing:.08em;color:var(--muted)">Öğünler</h2>
+      ${ms.length ? `<ul class="list">${ms.map(m => `<li><div><b>${esc(m.name)}</b><div class="sub">P ${fmt(m.p)} · K ${fmt(m.c)} · Y ${fmt(m.f)}</div></div><div class="row"><b>${fmt(m.kcal)}</b><button class="iconbtn" data-act="rmDayMeal" data-id="${m.id}" data-d="${d}" aria-label="Sil">✕</button></div></li>`).join('')}</ul>` : '<div class="empty" style="padding:8px 0">Öğün yok</div>'}
+      <h2 style="margin:16px 0 4px;font-size:13px;text-transform:uppercase;letter-spacing:.08em;color:var(--muted)">Su</h2>
+      <div class="row between"><b>${(x.water / 1000).toFixed(2).replace('.', ',')} L</b><div class="row"><button class="btn sm" data-act="dayWater" data-d="${d}" data-ml="-250">−250</button><button class="btn sm" data-act="dayWater" data-d="${d}" data-ml="250">+250</button></div></div>
+      ${x.ws.length ? `<h2 style="margin:16px 0 4px;font-size:13px;text-transform:uppercase;letter-spacing:.08em;color:var(--muted)">Antrenman</h2><ul class="list">${x.ws.map(w => `<li data-act="viewW" data-id="${w.id}" style="cursor:pointer"><div><b>${esc(w.name)}</b><div class="sub">${w.exercises.length} egzersiz · ${setCount(w)} set</div></div><span class="muted">›</span></li>`).join('')}</ul>` : ''}
+      <div class="grid2" style="margin-top:18px"><button class="btn primary" data-act="dayAddMeal" data-d="${d}">+ Öğün ekle</button><button class="btn" data-act="dayAddWorkout" data-d="${d}">+ Antrenman ekle</button></div>`);
+  },
+  rmDayMeal: el => { S.meals = S.meals.filter(m => m.id !== el.dataset.id); save(); actions.openDay(el); render(); },
+  dayWater: el => { const d = el.dataset.d; S.water[d] = Math.max(0, (S.water[d] || 0) + num(el.dataset.ml)); save(); actions.openDay(el); render(); },
+  dayAddMeal: el => { closeSheet(); foodDate = el.dataset.d; go('food'); },
+  dayAddWorkout: el => { closeSheet(); S.draft = S.draft || { name: 'Antrenman', date: el.dataset.d, exercises: [] }; go('workout'); },
 };
 
 document.addEventListener('click', e => {
@@ -452,6 +536,7 @@ document.addEventListener('input', e => {
   if (t.id === 'mText') previewFood();
   else if (t.closest('#sheetBody') && /^p(Sex|Age|H|W|Act|Goal|Bmr|Fat|Mus)$/.test(t.id)) profileCalc();
   else if (t.id === 'dName' && S.draft) { S.draft.name = t.value; save(); }
+  else if (t.id === 'dDate' && S.draft) { S.draft.date = t.value || today(); save(); }
   else if (t.dataset.f && S.draft) { S.draft.exercises[+t.dataset.i].sets[+t.dataset.j][t.dataset.f] = num(t.value); save(); }
 });
 
@@ -474,7 +559,7 @@ document.addEventListener('change', e => {
   }).catch(() => toast('Geçersiz yedek dosyası'));
 });
 
-render();
+render(); restoreFromIdb();
 checkReminders(); syncNtfy(); setInterval(checkReminders, 30000); setInterval(syncNtfy, 600000);
 document.addEventListener('visibilitychange', () => { if (!document.hidden) { checkReminders(); syncNtfy(); if (tab === 'home' && $('#sheet').hidden) render(); } });
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
